@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>探偵遊戯　1台で試す</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Shippori+Mincho+B1:wght@600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/tv.css">
+<link rel="stylesheet" href="css/phone.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>html,body{overflow:auto;background:var(--paper)}</style>
+</head>
+<body class="solo">
+<main class="pad" id="setup">
+  <p class="kick">探偵遊戯　其ノ一</p>
+  <h1 class="ttl">1台で試す</h1>
+  <p>この端末1台で、CPU を相手に最後まで遊びます。テレビの画面とスマホの画面を並べて出します。通信は使いません。</p>
+  <form id="sf" class="join" novalidate>
+    <label><span>あなたの名前（8文字まで）</span><input name="name" maxlength="8" value="わたし"></label>
+    <p class="lab">難しさ</p>
+    <div class="seg" id="diff"><button type="button" data-v="easy">やさしい</button><button type="button" data-v="normal" class="on">ふつう</button><button type="button" data-v="hard">むずかしい</button></div>
+    <p class="lab">人数（あなた＋CPU）</p>
+    <div class="seg" id="total"><button type="button" data-v="5">5人</button><button type="button" data-v="6" class="on">6人</button><button type="button" data-v="7">7人</button><button type="button" data-v="8">8人</button></div>
+    <button class="go" type="submit">はじめる（音が出ます）</button>
+  </form>
+  <p class="mu small">1人だけなので、あなたが犯人になる回も、CPU が犯人の回もあります。CPU の証言は5秒で出ます。</p>
+  <p class="mu small"><a href="index.html">入口に戻る</a></p>
+</main>
+<div class="solo-wrap" id="wrap" hidden>
+  <div class="tvwrap"><div id="stage"></div></div>
+  <div class="phone"><div id="app"></div><div id="hostbar"></div></div>
+</div>
+<script type="module">
+const f = document.getElementById('sf');
+const pick = (id) => document.querySelector('#' + id + ' .on').dataset.v;
+document.querySelectorAll('.seg button').forEach((b) => b.onclick = () => { b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); });
+f.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = f.name.value.trim().slice(0, 8) || 'わたし';
+  window.TY_FORCE_LOCAL = true;
+  window.TY_SOLO = { name, diff: pick('diff'), total: +pick('total') };
+  try { sessionStorage.removeItem('ty-uid'); } catch (x) { }
+  document.getElementById('setup').hidden = true;
+  document.getElementById('wrap').hidden = false;
+  await import('./js/tv.js');
+  await import('./js/phone.js');
+});
+</script>
+</body>
+</html>
