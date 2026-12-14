@@ -1,11 +1,17 @@
 // 探偵遊戯 テレビ（進行役）
 // テレビが真相を持ち、ゲームを進める。スマホには、その人が見てよいものだけを送る。
 // 真相はネット上には置かない。読み込み直しに備えて、この端末の中（localStorage）にだけ控えを残す。
+//
+// 流れ（2回目の実装）：顔合わせ → 遊び方 → 号外 → 練習（21:00）
+//   → 時刻ごとに［時計 → 一人ずつ証言 → 赤丸 → その時刻までの捜査 → 報告 →（出来事）→ 追及（論点・突き付け・尋問）］
+//   → 最後の話し合い → 評決 → 開票 → 真相 → 遺言書 → 守り切った秘密 → 結果
 import { createNet, isLocal } from './net.js';
-import { generateCase, findConflicts, searchRoom, inquire, judgeGame, hindsight, revealOrder, recordSheet, makeRng } from './engine/engine.js';
+import { generateCase, findConflicts, searchRoom, inquire, judgeGame, hindsight, revealOrder, recordSheet, makeRng,
+  confront, claimOf, conceal } from './engine/engine.js';
 import { createMind, afterTestimony, chooseAction, resolveAction, readFinding, chooseVote } from './engine/cpu.js';
-import { CHARACTERS, TIMES, SECRETS } from './engine/data.js';
-import { NARRATION, LINES, ROLE_TEXT } from './engine/texts.js';
+import { TIMES, SECRETS } from './engine/data.js';
+import { NARRATION, LINES, ROLE_TEXT, TIES, WILL_RUMOR, SECRET_STORY, SECRET_REVEALS, WILL, HOUSE_LINES, POINTS, ASK,
+  CONFRONT, EXPOSE_LINES, QUESTION } from './engine/texts.js';
 import { confession, will, gogai, midEvent, testimonyLine } from './engine/story.js';
 import { esc, SHORT, FULL, ROLE, ROOM, portrait, mark, PLAN_BOX, SEARCH_ROOMS, DIFF_NAME, SIDE_NAME, fmtSec } from './common.js';
 import { PLAN_SVG } from './plan-svg.js';
@@ -13,8 +19,13 @@ import { sound } from './sound.js';
 
 const SOLO = window.TY_SOLO || null;
 const LS = 'ty-tv-state';
-const DUR = { testimony: 30000, investigate: 60000, discuss: 180000, vote: 60000 };
-const PHASES = ['事件発生', '練習', '証言', '捜査Ⅰ', '捜査Ⅱ', '評決'];
+// テンポ：じっくり／さくさく。証言の入力は一人20秒（確定が早くても、テレビに出すのは20秒後）
+const TEMPO = {
+  jikkuri: { input: 20000, inv: 60000, tsui: 90000, discuss: 120000, vote: 60000 },
+  sakusaku: { input: 20000, inv: 45000, tsui: 60000, discuss: 90000, vote: 45000 },
+};
+const TEMPO_NAME = { jikkuri: 'じっくり', sakusaku: 'さくさく' };
+const vnum = (t) => esc(t).replace(/\d{1,2}/g, (d) => `<span class="tcy">${d}</span>`);
 const EVENT_IMG = { blackout: 'event-teiden', visitor: 'event-raikyaku', phone: 'event-denwa', noise: 'event-butsuon' };
 const EVENT_SE = { blackout: null, visitor: 'tobira', phone: 'denwa', noise: 'butsuon' };
 const KANJI_MIN = { 0: '零', 15: '十五', 30: '三十', 45: '四十五' };
@@ -28,10 +39,11 @@ let seq = 0;            // 演出の通し番号。画面が変わったら古�
 
 /* ================= 状態 ================= */
 const fresh = (keep = {}) => ({
-  v: 1, code: keep.code || null, phase: 'lobby', sub: '', diff: keep.diff || 'normal', total: keep.total || 6,
+  v: 2, code: keep.code || null, phase: 'lobby', sub: '', diff: keep.diff || 'normal', total: keep.total || 6, tempo: keep.tempo || 'jikkuri',
   players: keep.players || [], wins: keep.wins || {}, online: [],
-  c: null, seat: {}, who: {}, order: [], T: {}, turn: 0, tStart: 0, got: {},
-  round: 0, acts: {}, published: [], inquired: {}, searches: [],
+  c: null, seat: {}, who: {}, base: [], T: {}, said: {}, cur: 0, turn: 0, tStart: 0, got: {}, house: {},
+  acts: {}, published: [], seen: {}, inquired: {}, concealed: false, searches: [],
+  exposed: [], usedConf: {}, usedAsk: {}, conf: null, ask: null, paused: 0, points: [], cpuLine: null,
   votes: {}, ballots: [], shownBallots: 0, judge: null, deadline: 0, gogaiV: null,
 });
 const save = () => { if (SOLO) return; try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { } };
@@ -39,7 +51,17 @@ const humans = () => S.players.filter((p) => !p.cpu);
 const hostUid = () => humans()[0]?.uid || null;
 const nameOf = (ch) => S.players.find((p) => p.uid === S.who[ch])?.name || '';
 const isCpu = (ch) => !!S.players.find((p) => p.uid === S.who[ch])?.cpu;
-const cc = () => ({ ...S.c, testimony: S.T });          // 実際に出た証言で読む事件
+const cc = () => ({ ...S.c, testimony: S.T, upto: S.cur });   // 実際に出た証言と、いまの時刻で読む事件
+const D = () => TEMPO[S.tempo] || TEMPO.jikkuri;
+const cycles = () => S.c.nT - 1;
+const eventAfter = () => (cycles() >= 3 ? 2 : 1);           // 途中の出来事は2周目のあと（やさしいは1周目のあと）
+const orderAt = (t) => { const n = S.base.length, k = ((t - 1) % n + n) % n; return [...S.base.slice(n - k), ...S.base.slice(0, n - k)]; };
+const order = () => orderAt(S.cur || 1);
+const saidAt = (ch, t) => t === 0 || !!S.said[`${ch}-${t}`];
+const hasSecrets = () => !!S.c && Object.keys(S.c.secrets).length > 0;
+const clueOf = (id) => S.c.clues.find((x) => x.id === id);
+const phases = () => ['事件発生', '練習', ...(S.c ? TIMES.slice(1, S.c.nT) : ['21:15', '21:30', '21:45']), '評決'];
+const curLabel = () => (S.cur >= 1 ? TIMES[S.cur] : '練習');
 
 /* ================= 起動 ================= */
 async function boot() {
@@ -48,7 +70,7 @@ async function boot() {
   net = await createNet();
   let saved = null;
   if (!SOLO) { try { saved = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) { } }
-  if (saved && saved.phase !== 'lobby' && saved.c) {
+  if (saved && saved.v === 2 && saved.phase !== 'lobby' && saved.c) {
     stage.innerHTML = `<div class="bp center col">
       <p class="lead">前のゲームが途中で止まっています。</p>
       <div class="row"><button class="tvbtn" id="resume">続きから始める</button><button class="tvbtn ghost" id="anew">新しく始める</button></div></div>`;
@@ -59,11 +81,10 @@ async function boot() {
     sound.unlock();
   } else S = fresh();
   S.code = await net.createRoom(S.phase !== 'lobby' ? S.code : undefined);
-  if (SOLO) SOLO.code = S.code;
+  if (SOLO) { SOLO.code = S.code; sound.unlock(); }
   net.onPlayers(onPlayers);
   net.onActions(onAct);
   net.onOnline((u) => { S.online = u; });
-  if (SOLO) sound.unlock();
   shown = ''; render(); pushAll();
   resumeSequences();
   setInterval(tick, 250);
@@ -81,16 +102,15 @@ function onPlayers(list) {
   const entries = Object.entries(list).map(([uid, v]) => ({ uid, name: String(v.name || '').slice(0, 8), t: v.t || 0 }))
     .sort((a, b) => (a.t || 0) - (b.t || 0));
   if (S.phase === 'lobby') {
-    const cpus = S.players.filter((p) => p.cpu);
     const people = [];
     for (const e of entries) {
-      if (people.some((p) => p.name === e.name)) continue;   // 同じ名前は先に入った人を優先
+      if (people.some((p) => p.name === e.name)) continue;
       if (people.length >= 8) break;
       people.push({ uid: e.uid, name: e.name, cpu: false });
     }
-    S.players = [...people, ...cpus];
+    S.players = people;
     if (S.total < humans().length) S.total = Math.min(8, Math.max(5, humans().length));
-    if (SOLO && humans().length >= 1) { S.diff = SOLO.diff || 'normal'; S.total = SOLO.total || 6; save(); startGame(); return; }
+    if (SOLO && humans().length >= 1) { S.diff = SOLO.diff || 'normal'; S.total = SOLO.total || 6; S.tempo = SOLO.tempo || 'sakusaku'; save(); startGame(); return; }
   } else {
     // ゲーム中：同じ名前で入り直した人は、同じ席に戻す
     for (const e of entries) {
@@ -109,39 +129,43 @@ function onAct(a) {
   if (!a || !a.u) return;
   if (a.k === 'host') { if (a.u === hostUid()) hostCmd(a.cmd, a); return; }
   const ch = S.seat[a.u]; if (!ch) return;
-  if (a.k === 'testimony' && S.phase === 'testimony' && S.sub === 'input' && S.order[S.turn] === ch) {
-    const rows = sanitizeRows(ch, a.rows); if (!rows) return;
-    rows.forEach((r, i) => { S.T[ch][i + 1] = r; });
-    S.got[ch] = true; save(); pushAll(); redraw();
+  if (a.k === 'testimony' && S.phase === 'testimony' && S.sub === 'input' && order()[S.turn] === ch) {
+    const row = sanitizeRow(ch, a.row); if (!row) return;
+    S.T[ch][S.cur] = row; S.got[ch] = true; save(); pushAll(); redraw();
   }
   if (a.k === 'act' && S.phase === 'investigate' && !S.acts[ch]?.chosen) doAction(ch, a);
   if (a.k === 'publish' && S.phase === 'investigate' && S.acts[ch]?.chosen && !S.acts[ch].done) {
-    const ids = (a.ids || []).filter((id) => S.acts[ch].found.some((f) => f.id === id));
-    finishAction(ch, ids);
+    finishAction(ch, (a.ids || []).filter((id) => S.acts[ch].found.some((f) => f.id === id)));
   }
+  if (a.k === 'confront' && S.phase === 'tsuikyu' && !S.sub) startConfront(ch, a);
+  if (a.k === 'ask' && S.phase === 'tsuikyu' && !S.sub) startAsk(ch, a);
+  if (a.k === 'answer' && S.phase === 'tsuikyu' && S.sub === 'interro' && S.ask && S.ask.person === ch && S.ask.answer == null) answerAsk(!!a.yes);
   if (a.k === 'vote' && S.phase === 'vote' && S.c.cast.includes(a.target) && a.target !== ch) {
     S.votes[ch] = a.target; save(); pushAll(); redraw();
     if (Object.keys(S.votes).length === S.c.cast.length) endVote();
   }
 }
 
-function sanitizeRows(ch, rows) {
-  const n = S.c.nT - 1;
-  if (!Array.isArray(rows) || rows.length !== n) return null;
+function sanitizeRow(ch, r) {
+  if (!r) return null;
   const others = S.c.cast.filter((x) => x !== ch);
-  return rows.map((r) => ({ room: PLAN_BOX[r?.room] ? r.room : S.T[ch][1].room, saw: [...new Set((r?.saw || []).filter((x) => others.includes(x)))] }));
+  return { room: PLAN_BOX[r.room] ? r.room : S.c.records[ch][S.cur].room, saw: [...new Set((r.saw || []).filter((x) => others.includes(x)))] };
 }
 
 /* ================= ホストの操作 ================= */
 function hostCmd(cmd, a = {}) {
   if (cmd === 'set' && S.phase === 'lobby') {
     if (a.diff && DIFF_NAME[a.diff]) S.diff = a.diff;
+    if (a.tempo && TEMPO[a.tempo]) S.tempo = a.tempo;
     if (a.total) S.total = Math.min(8, Math.max(5, Math.max(humans().length, +a.total)));
     save(); redraw(); pushAll(); return;
   }
   if (cmd === 'start' && S.phase === 'lobby') { startGame(); return; }
   if (cmd === 'extend' && S.deadline) { S.deadline += 30000; save(); pushAll(); return; }
-  if (cmd === 'again' && S.phase === 'result') { S = fresh({ code: S.code, players: S.players.filter((p) => !p.cpu), wins: S.wins, diff: S.diff, total: S.total }); go('lobby'); return; }
+  if (cmd === 'again' && S.phase === 'result') {
+    S = fresh({ code: S.code, players: S.players.filter((p) => !p.cpu), wins: S.wins, diff: S.diff, total: S.total, tempo: S.tempo });
+    go('lobby'); return;
+  }
   if (cmd === 'next' || cmd === 'skip') next();
 }
 
@@ -153,20 +177,23 @@ function go(phase, sub = '') {
 
 function next() {
   const p = S.phase;
-  if (p === 'meet') return go('gogai');
-  if (p === 'gogai') return go('practice');
-  if (p === 'practice') return startClock();
+  if (p === 'meet') return go('rules');
+  if (p === 'rules') return go('gogai');
+  if (p === 'gogai') return startPractice();
+  if (p === 'practice') return startCycle(1);
   if (p === 'clock') return startTurn(0);
   if (p === 'testimony') { if (S.sub === 'input') return endInput(); return; }
-  if (p === 'table') return startRound(1);
+  if (p === 'check') return startInvestigate();
   if (p === 'investigate') return endRound();
-  if (p === 'findings') return S.round === 1 ? startEvent() : startDiscuss();
-  if (p === 'event') return startRound(2);
+  if (p === 'findings') return S.cur === eventAfter() && !S.c.blackoutDone ? startEvent() : startTsuikyu();
+  if (p === 'event') return startTsuikyu();
+  if (p === 'tsuikyu') { if (S.sub === 'confront-done') return resumeTsuikyu(); if (S.sub) return; return endTsuikyu(); }
   if (p === 'discuss') return startVote();
   if (p === 'vote') return endVote();
   if (p === 'reveal') return startTruth();
   if (p === 'truth') return go('will');
-  if (p === 'will') return showResult();
+  if (p === 'will') return keptSecrets().length ? go('secrets') : showResult();
+  if (p === 'secrets') return showResult();
 }
 
 function startGame() {
@@ -188,61 +215,102 @@ function startGame() {
     const key = [c.culprit, ...(c.accomplice && hu.length >= 3 ? [c.accomplice] : [])];
     chars = [...key, ...chars.filter((x) => !key.includes(x))];
   }
-  const uids = [...hu, ...cpus];
   S.seat = {}; S.who = {};
-  uids.forEach((u, i) => { S.seat[u] = chars[i]; S.who[chars[i]] = u; });
-  S.order = rng.shuffle(c.cast);
+  [...hu, ...cpus].forEach((u, i) => { S.seat[u] = chars[i]; S.who[chars[i]] = u; });
+  S.base = rng.shuffle(c.cast);
   S.T = JSON.parse(JSON.stringify(c.testimony));      // 21:00 は既定の証言で固定。それ以降は申告で上書き
+  S.said = {};
+  for (let t = 0; t < c.nT; t++) S.house[t] = rng.int(2);
   const finder = rng.pick(c.cast), whisper = rng.pick(c.cast.filter((x) => x !== finder));
   const m0 = 15 * c.crime.time;
   S.gogaiV = { finder: `${ROLE(finder)}の${SHORT(finder)}`, whispered: SHORT(whisper), from: KANJI_MIN[m0], to: KANJI_MIN[m0 + 15] };
-  S.round = 0; S.acts = {}; S.published = []; S.inquired = {}; S.searches = []; S.votes = {}; S.judge = null;
   go('meet');
 }
 
-function startClock() { go('clock'); const my = seq; wait(3800).then(() => { if (my === seq) startTurn(0); }); }
+/* ---------- 練習の回（21:00） ---------- */
+function startPractice() { S.cur = 0; go('practice'); runPractice(seq); }
+async function runPractice(my) {
+  await wait(600);
+  const box = stage.querySelector('#narr');
+  const say = async (t) => { if (my !== seq || !box) return; await sound.say(box, t); await wait(1400); };
+  await say(HOUSE_LINES[0][S.house[0] || 0]);
+  await say(NARRATION.practice.intro);
+  // 21:00 の証言を、一人ずつ読み上げる
+  for (const ch of S.base) {
+    if (my !== seq) return;
+    const d = stage.querySelector('#pdlg');
+    if (d) d.innerHTML = `<img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 24)} ${esc(FULL(ch))}<small>${esc(nameOf(ch))}</small></b><p id="pline"></p></div>`;
+    const el = stage.querySelector('#pline');
+    if (el) await sound.say(el, testimonyLine(S.c, ch, 0, S.T), SHORT(ch));
+    const cell = stage.querySelector(`[data-cell="${ch}-0"]`); if (cell) { cell.textContent = ROOM(S.T[ch][0].room); cell.classList.add('in'); }
+    await wait(500);
+  }
+  if (my !== seq) return;
+  stage.querySelector('#pdlg')?.setAttribute('hidden', '');
+  // 赤丸と教え
+  const k = S.c.practice;
+  k.people.forEach((p) => { const cell = stage.querySelector(`[data-cell="${p}-0"]`); if (cell) cell.innerHTML = `<span class="ng">${esc(cell.textContent)}</span>`; });
+  sound.se('akaenpitsu');
+  await say(NARRATION.practice.point.replace('{a}', SHORT(k.people[0])).replace('{b}', SHORT(k.people[1])).replace('{room}', ROOM(S.T[k.people[0]][0].room)));
+  await say(NARRATION.practice.lesson);
+  await say(hasSecrets() ? '本番では、時刻ごとに「証言 → その時刻の捜査 → 追及」をくり返します。追及の時間に、秘密の痕跡を証言に突き付けると、その人の秘密が暴かれます。'
+    : '本番では、時刻ごとに「証言 → その時刻の捜査 → 追及」をくり返します。');
+  await say(NARRATION.practice.go);
+  S.sub = 'done'; save(); pushAll();
+}
+
+/* ---------- 時刻の一周 ---------- */
+function startCycle(t) {
+  S.cur = t; S.acts = {}; S.ask = null; S.conf = null; S.cpuLine = null;
+  go('clock');
+  const my = seq; wait(5200).then(() => { if (my === seq) startTurn(0); });
+}
 
 function startTurn(i) {
-  if (i >= S.order.length) { go('table'); return; }
+  const ord = order();
+  if (i >= ord.length) { startCheck(); return; }
   S.turn = i; S.got = {}; S.tStart = Date.now();
+  const ch = ord[i];
+  if (isCpu(ch)) S.got[ch] = true;
   go('testimony', 'input');
-  const ch = S.order[i];
-  S.deadline = S.tStart + (SOLO && isCpu(ch) ? 5000 : DUR.testimony); save(); pushAll();
-  if (isCpu(ch)) S.got[ch] = true;                 // CPU は既定の証言。見せるのは30秒後で同じ
+  S.deadline = S.tStart + (SOLO && isCpu(ch) ? 4000 : D().input); save(); pushAll();
 }
 function endInput() {
-  // 確定が早くても遅くても、テレビに出すのは30秒が過ぎてから（入力の早さで嘘を見抜かれないように）
+  // 確定が早くても遅くても、テレビに出すのは入力の時間が過ぎてから（入力の早さで嘘を見抜かれないように）
   if (S.sub !== 'input') return;
-  const ch = S.order[S.turn];
-  if (!S.got[ch]) for (let t = 1; t < S.c.nT; t++) S.T[ch][t] = JSON.parse(JSON.stringify(S.c.testimony[ch][t]));
+  const ch = order()[S.turn];
+  if (!S.got[ch]) S.T[ch][S.cur] = JSON.parse(JSON.stringify(S.c.testimony[ch][S.cur]));
+  S.said[`${ch}-${S.cur}`] = true;
   S.sub = 'speak'; S.deadline = 0; seq++; save(); render(); pushAll();
   speak(seq);
 }
-
 async function speak(my) {
-  const ch = S.order[S.turn];
-  const box = stage.querySelector('#dlgText');
-  for (let t = 1; t < S.c.nT; t++) {
-    if (my !== seq) return;
-    const line = testimonyLine(S.c, ch, t, S.T);
-    const span = document.createElement('span'); box.appendChild(span);
-    await sound.say(span, line, SHORT(ch));
-    const cell = stage.querySelector(`[data-cell="${ch}-${t}"]`);
-    if (cell) { cell.textContent = ROOM(S.T[ch][t].room); cell.classList.add('in'); }
-    await wait(500);
-  }
+  const ch = order()[S.turn], t = S.cur;
+  const el = stage.querySelector('#dlgText');
+  if (el) await sound.say(el, testimonyLine(S.c, ch, t, S.T), SHORT(ch));
+  const cell = stage.querySelector(`[data-cell="${ch}-${t}"]`);
+  if (cell) { cell.textContent = ROOM(S.T[ch][t].room); cell.classList.add('in'); }
   await wait(1300);
   if (my === seq) startTurn(S.turn + 1);
 }
 
-/* ---------- 捜査 ---------- */
-function startRound(r) {
-  S.round = r; S.acts = {};
+// その時刻の食い違いに赤丸をつける
+function startCheck() {
+  go('check');
+  const my = seq;
+  const n = findConflicts(cc()).filter((k) => k.time === S.cur).length;
+  if (n) setTimeout(() => sound.se('akaenpitsu'), 900);
+  wait(5200).then(() => { if (my === seq) startInvestigate(); });
+}
+
+/* ---------- 捜査（その時刻まで） ---------- */
+function startInvestigate() {
+  S.acts = {};
   go('investigate');
-  S.deadline = Date.now() + DUR.investigate; save(); pushAll();
+  S.deadline = Date.now() + D().inv; save(); pushAll();
   const my = seq;
   S.c.cast.filter(isCpu).forEach((ch) => {
-    wait(4000 + Math.random() * 14000).then(() => { if (my === seq && S.phase === 'investigate') cpuAct(ch); });
+    wait(3000 + Math.random() * 10000).then(() => { if (my === seq && S.phase === 'investigate') cpuAct(ch); });
   });
 }
 
@@ -250,6 +318,7 @@ function minds() {
   const c = cc(); const M = {};
   for (const p of c.cast) { M[p] = createMind(c, p); afterTestimony(c, M[p]); }
   for (const p of c.cast) S.published.forEach((x) => readFinding(c, M[p], { id: x.id }));
+  for (const p of S.exposed) for (const q of c.cast) if (M[q].sus[p] != null) M[q].sus[p] -= 4;   // 秘密が暴かれた人の嘘は説明がつく
   return M;
 }
 
@@ -258,6 +327,14 @@ function cpuAct(ch) {
   const c = cc(); const M = minds(); const m = M[ch];
   m.inquired = !!S.inquired[ch];
   const rng = makeRng(Date.now() & 0xffffff);
+  // CPU が犯人なら、一度だけ自分の落とし物を動かすことがある
+  if (ch === S.c.culprit && !S.concealed && rng.next() < 0.5) {
+    const mine = S.c.clues.find((x) => x.kind === 'item' && x.owner === ch && x.room === S.c.crime.room && (x.time ?? 0) <= S.cur);
+    if (mine) {
+      const to = rng.pick(SEARCH_ROOMS.filter((r) => r !== mine.room && !S.c.paths[ch].includes(r)).concat(['hall']));
+      doAction(ch, { kind: 'conceal', clueId: mine.id, room: to }, true); finishAction(ch, []); return;
+    }
+  }
   const a = chooseAction(c, m, rng);
   if (a.kind === 'inquire') { doAction(ch, { kind: 'inquire', person: a.person, time: a.time }, true); finishAction(ch, []); return; }
   doAction(ch, { kind: 'search', room: a.room }, true);
@@ -268,24 +345,31 @@ function cpuAct(ch) {
 
 function doAction(ch, a, cpu = false) {
   const act = { kind: null, chosen: true, done: false, found: [] };
-  if (a.kind === 'inquire' && !S.inquired[ch] && S.c.cast.includes(a.person) && a.person !== ch && +a.time >= 0 && +a.time < S.c.nT) {
-    const r = inquire(S.c, a.person, +a.time);
-    Object.assign(act, { kind: 'inquire', person: a.person, time: +a.time, room: r.room });
+  const t = +a.time;
+  if (a.kind === 'inquire' && !S.inquired[ch] && S.c.cast.includes(a.person) && a.person !== ch && t >= 0 && t < S.cur) {
+    const r = inquire(S.c, a.person, t);
+    Object.assign(act, { kind: 'inquire', person: a.person, time: t, room: r.room });
     S.inquired[ch] = true;
+  } else if (a.kind === 'conceal' && ch === S.c.culprit && !S.concealed) {
+    const cl = clueOf(a.clueId);
+    const ok = cl && cl.owner === ch && ['item', 'weapon'].includes(cl.kind) && PLAN_BOX[a.room] && a.room !== cl.room && conceal(S.c, cl.id, a.room).ok;
+    if (ok) { S.concealed = true; Object.assign(act, { kind: 'conceal', room: S.c.concealed.from, to: a.room, item: cl.text }); }
+    else { act.kind = 'search'; act.room = 'hall'; act.found = searchRoom(S.c, 'hall', { afterBlackout: !!S.c.blackoutDone, upto: S.cur }); }
   } else {
     const room = SEARCH_ROOMS.includes(a.room) || a.room === 'hall' ? a.room : 'hall';
     act.kind = 'search'; act.room = room;
-    act.found = searchRoom(S.c, room, { afterBlackout: !!S.c.blackoutDone });
+    act.found = searchRoom(S.c, room, { afterBlackout: !!S.c.blackoutDone, upto: S.cur });
     S.searches.push({ by: ch, room });
+    S.seen[ch] = [...new Set([...(S.seen[ch] || []), ...act.found.map((f) => f.id)])];
   }
   S.acts[ch] = act; save(); pushAll(); redraw();
-  if (act.kind === 'inquire' && !cpu) finishAction(ch, []);
+  if ((act.kind === 'inquire' || act.kind === 'conceal') && !cpu) finishAction(ch, []);
 }
 
 function finishAction(ch, ids) {
   const act = S.acts[ch]; if (!act || act.done) return;
   act.done = true; act.pub = ids;
-  ids.forEach((id) => { if (!S.published.some((x) => x.id === id)) S.published.push({ id, by: ch, round: S.round }); });
+  ids.forEach((id) => { if (!S.published.some((x) => x.id === id)) S.published.push({ id, by: ch, round: S.cur }); });
   save(); pushAll(); redraw();
   if (S.c.cast.every((p) => S.acts[p]?.done)) endRound();
 }
@@ -296,10 +380,8 @@ function endRound() {
     if (!S.acts[p]?.chosen) { if (isCpu(p)) cpuAct(p); else S.acts[p] = { kind: 'none', chosen: true, done: true, found: [], pub: [] }; }
     else if (!S.acts[p].done) { S.acts[p].done = true; S.acts[p].pub = []; }
   }
-  go('findings');
-  if (S.published.some((x) => x.round === S.round && clueOf(x.id)?.kind === 'secret')) sound.se('hanko');
+  if (S.phase === 'investigate') go('findings');
 }
-const clueOf = (id) => S.c.clues.find((x) => x.id === id);
 
 function startEvent() {
   S.c.blackoutDone = true;
@@ -309,18 +391,187 @@ function startEvent() {
   if (EVENT_SE[ev]) sound.se(EVENT_SE[ev]);
   (async () => {
     await wait(4200); if (my !== seq) return;
-    const el = stage.querySelector('#evBack'); if (el) { el.hidden = false; }
-    await wait(4500); if (my === seq) startRound(2);
+    const el = stage.querySelector('#evBack'); if (el) el.hidden = false;
+    await wait(4500); if (my === seq) startTsuikyu();
   })();
 }
 
-function startDiscuss() { go('discuss'); S.deadline = Date.now() + DUR.discuss; save(); pushAll(); }
+/* ---------- 追及（論点・CPU の問いかけ・突き付け・尋問） ---------- */
+function makePoints(t) {
+  const c = cc(), T = S.T, out = [];
+  const N = (p) => SHORT(p);
+  for (const k of findConflicts(c).filter((x) => x.time === t)) {
+    const [a, b] = k.people;
+    if (T[a][t].room === T[b][t].room) out.push({ text: POINTS.sameRoom.replace('{time}', TIMES[t]).replace('{room}', ROOM(T[a][t].room)).replace('{a}', N(a)).replace('{b}', N(b)), who: [a, b] });
+    else {
+      const [x, y] = T[a][t].saw.includes(b) ? [a, b] : [b, a];
+      out.push({ text: POINTS.sawElse.replace('{time}', TIMES[t]).replace('{a}', N(x)).replace('{b}', N(y)).replace('{room}', ROOM(T[y][t].room)), who: [y, x] });
+    }
+  }
+  const alone = S.c.cast.filter((p) => T[p][t].saw.length === 0 && T[p][t].room !== 'hall');
+  if (alone.length) out.push({ text: POINTS.alone.replace('{time}', TIMES[t]).replace('{names}', alone.map(N).join('・')), who: alone });
+  const scene = S.c.cast.filter((p) => T[p][t].room === S.c.crime.room);
+  if (scene.length) out.push({ text: POINTS.scene.replace('{room}', ROOM(S.c.crime.room)).replace('{time}', TIMES[t]).replace('{names}', scene.map(N).join('・')), who: scene });
+  return out.slice(0, 4);
+}
 
-/* ---------- 評決 ---------- */
+function startTsuikyu() {
+  S.points = makePoints(S.cur); S.cpuLine = null;
+  go('tsuikyu');
+  S.deadline = Date.now() + (S.diff === 'easy' ? Math.min(60000, D().tsui) : D().tsui); save(); pushAll();
+  cpuChatter(seq);
+}
+// CPU が役の口調で問いかけ、話のきっかけを作る。ときどき CPU も突き付ける
+async function cpuChatter(my) {
+  const cpus = S.c.cast.filter(isCpu);
+  if (!cpus.length) return;
+  for (let k = 0; ; k++) {
+    await wait(k === 0 ? 6000 : 17000);
+    if (my !== seq || S.phase !== 'tsuikyu' || S.sub) return;
+    const by = cpus[k % cpus.length];
+    const pt = S.points[k % Math.max(1, S.points.length)];
+    const target = pt ? pt.who.find((p) => p !== by) : S.c.cast.find((p) => p !== by);
+    if (target) {
+      const room = ROOM(S.T[target][S.cur].room);
+      S.cpuLine = { by, text: ASK[by].replace('{who}', SHORT(target)).replace('{time}', TIMES[S.cur]).replace('{room}', room) };
+      save(); showCpuLine();
+    }
+    // CPU の突き付け：公開された秘密の痕跡があれば、ときどき持ち主を推して突き付ける
+    if (k === 1 && hasSecrets()) {
+      const pubSec = S.published.map((x) => clueOf(x.id)).filter((cl) => cl.kind === 'secret');
+      const free = cpus.filter((p) => !S.usedConf[p]);
+      if (pubSec.length && free.length && Math.random() < 0.6) {
+        const cl = pubSec[Math.floor(Math.random() * pubSec.length)];
+        const guess = Math.random() < 0.55 ? cl.owner : S.c.cast[Math.floor(Math.random() * S.c.cast.length)];
+        const by2 = free.find((p) => p !== guess);
+        if (by2 && guess && !S.exposed.includes(guess)) {
+          const st = S.c.secrets[guess]?.time;
+          const tt = st != null && st <= S.cur && Math.random() < 0.7 ? st : S.cur;
+          await wait(2500);
+          if (my === seq && !S.sub) startConfront(by2, { clueId: cl.id, person: guess, time: tt });
+          return;
+        }
+      }
+    }
+  }
+}
+function showCpuLine() {
+  const el = stage.querySelector('#cpuLine'); if (!el || !S.cpuLine) return;
+  const ch = S.cpuLine.by;
+  el.innerHTML = `<img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 22)} ${esc(SHORT(ch))}<small>CPU</small></b><p id="cpuText"></p></div>`;
+  el.hidden = false;
+  const p = el.querySelector('#cpuText'); if (p) sound.say(p, S.cpuLine.text, SHORT(ch));
+}
+
+function pauseTimer() { if (S.deadline) { S.paused = Math.max(5000, S.deadline - Date.now()); S.deadline = 0; } }
+function resumeTsuikyu() {
+  const left = S.paused || 20000;
+  S.conf = null; S.ask = null; S.paused = 0;
+  go('tsuikyu');
+  S.deadline = Date.now() + left; save(); pushAll();
+  cpuChatter(seq);
+}
+function endTsuikyu() {
+  if (S.cur + 1 < S.c.nT) startCycle(S.cur + 1);
+  else startDiscuss();
+}
+
+// 突き付け：痕跡・人・時刻。痕跡は、公開されたものか、自分が見つけたもの
+function knownTraces(ch) {
+  const ids = new Set([...S.published.map((x) => x.id), ...(S.seen[ch] || [])]);
+  return S.c.clues.filter((cl) => cl.kind === 'secret' && ids.has(cl.id));
+}
+function startConfront(ch, a) {
+  if (!hasSecrets() || S.usedConf[ch]) return;
+  if (!knownTraces(ch).some((cl) => cl.id === a.clueId)) return;
+  if (!S.c.cast.includes(a.person) || a.person === ch || S.exposed.includes(a.person)) return;
+  const t = +a.time; if (!(t >= 0 && t <= S.cur)) return;
+  S.usedConf[ch] = true;
+  const res = confront(S.c, S.T, { clueId: a.clueId, person: a.person, time: t });
+  S.conf = { by: ch, person: a.person, time: t, clueId: a.clueId, hit: res.hit, who: res.who, secret: res.secret };
+  if (res.hit) res.who.forEach((p) => { if (!S.exposed.includes(p)) S.exposed.push(p); });
+  pauseTimer();
+  S.sub = 'confront'; seq++; save(); render(); pushAll();
+  runConfront(seq);
+}
+// 見せ場：突き付けた人の声 → 痕跡 → 崩す証言 → 溜め（振り子だけ）→ 判子 → 暴かれた本人の告白
+async function runConfront(my) {
+  const f = S.conf; if (!f) return;
+  const sh = (sel) => stage.querySelector(sel)?.classList.add('show');
+  sound.stopBgm(500);
+  await wait(500);
+  const call = stage.querySelector('#cfCall'); if (call) await sound.say(call, CONFRONT.call, SHORT(f.by));
+  if (my !== seq) return;
+  await wait(500); sh('#cfTrace'); sound.se('kami-mekuru');
+  await wait(1500); sh('#cfLine');
+  const ql = stage.querySelector('#cfQuote'); if (ql) await sound.say(ql, `「${testimonyLine(S.c, f.person, f.time, S.T)}」`, SHORT(f.person), { speed: 38 });
+  if (my !== seq) return;
+  const furi = sound.loop('furiko-loop', 0.5);
+  await wait(2600); if (furi) furi.pause();
+  if (my !== seq) return;
+  if (f.hit) {
+    sh('#cfStamp'); sound.se('hanko');
+    await wait(1400); sh('#cfExpose');
+    sound.bgm('shinsou');
+    for (const p of f.who) {
+      if (my !== seq) return;
+      const el = stage.querySelector(`#ex-${p}`); if (!el) continue;
+      el.closest('.exl')?.classList.add('show');
+      await sound.say(el, EXPOSE_LINES[f.secret]?.[p] || '', SHORT(p), { speed: 48 });
+      await wait(1000);
+    }
+  } else {
+    sh('#cfReject'); sound.se('kami-mekuru');
+  }
+  if (my !== seq) return;
+  S.sub = 'confront-done'; save(); pushAll();
+  await wait(f.hit ? 6000 : 3500);
+  if (my === seq && S.sub === 'confront-done') resumeTsuikyu();
+}
+
+// 尋問：問いは二通り。答えるのは本人（CPU は自分の証言に合わせる）
+function startAsk(ch, a) {
+  if (S.usedAsk[ch] || !a.q) return;
+  const q = { kind: a.q.kind === 'saw' ? 'saw' : 'room', person: a.person, time: +a.q.time, room: a.q.room || null, who: a.q.who || null };
+  if (!S.c.cast.includes(q.person) || q.person === ch || !(q.time >= 0 && q.time <= S.cur)) return;
+  if (q.kind === 'room' && !PLAN_BOX[q.room]) return;
+  if (q.kind === 'saw' && (!S.c.cast.includes(q.who) || q.who === q.person)) return;
+  S.usedAsk[ch] = true;
+  const text = (q.kind === 'room' ? QUESTION.room.replace('{room}', ROOM(q.room)) : QUESTION.saw.replace('{who}', SHORT(q.who))).replace('{time}', TIMES[q.time]);
+  S.ask = { by: ch, person: q.person, q, text, answer: null };
+  pauseTimer();
+  S.sub = 'interro'; seq++; save(); render(); pushAll();
+  runAsk(seq);
+}
+async function runAsk(my) {
+  sound.stopBgm(400);
+  const el = stage.querySelector('#askText');
+  if (el) await sound.say(el, S.ask.text, SHORT(S.ask.by));
+  if (my !== seq) return;
+  if (isCpu(S.ask.person)) { await wait(2200); if (my === seq) answerAsk(claimOf(S.T, S.ask.q)); return; }
+  await wait(20000);
+  if (my === seq && S.ask && S.ask.answer == null) { S.ask.answer = 'none'; finishAsk(); }
+}
+function answerAsk(yes) { if (!S.ask || S.ask.answer != null) return; S.ask.answer = yes ? 'yes' : 'no'; finishAsk(); }
+async function finishAsk() {
+  seq++; const my = seq;
+  save(); pushAll();
+  const st = stage.querySelector('#askStamp');
+  if (st) { st.querySelector('span').textContent = S.ask.answer === 'yes' ? 'はい' : S.ask.answer === 'no' ? 'いいえ' : '無言'; st.classList.add('show'); }
+  sound.se('hanko');
+  const p = S.ask.person; const L = LINES[p];
+  const line = stage.querySelector('#askAns'); if (line && S.ask.answer !== 'none') sound.say(line, S.ask.answer === 'yes' ? L.yes : L.no, SHORT(p));
+  await wait(4500);
+  if (my === seq) resumeTsuikyu();
+}
+
+/* ---------- 最後の話し合い・評決 ---------- */
+function startDiscuss() { go('discuss'); S.deadline = Date.now() + D().discuss; save(); pushAll(); }
+
 function startVote() {
   S.votes = {};
   go('vote');
-  S.deadline = Date.now() + DUR.vote; save(); pushAll();
+  S.deadline = Date.now() + D().vote; save(); pushAll();
   const M = minds();
   S.c.cast.filter(isCpu).forEach((ch) => { S.votes[ch] = chooseVote(cc(), M[ch]) || S.c.cast.find((x) => x !== ch); });
   save(); pushAll(); redraw();
@@ -331,7 +582,7 @@ function endVote() {
   for (const p of S.c.cast) if (!S.votes[p]) S.votes[p] = chooseVote(cc(), M[p]) || S.c.cast.find((x) => x !== p);
   const ro = revealOrder(S.votes, makeRng(Date.now() & 0xffff));
   S.ballots = ro.ballots; S.shownBallots = 0;
-  S.judge = judgeGame(S.c, S.votes, { published: S.published.map((x) => x.id), T: S.T });
+  S.judge = judgeGame(S.c, S.votes, { exposed: S.exposed, T: S.T });
   go('reveal');
   runReveal(seq);
 }
@@ -351,17 +602,6 @@ async function runReveal(my) {
 
 /* ---------- 真相・結果 ---------- */
 function startTruth() { go('truth'); runTruth(seq); }
-
-// 読み込み直したとき、途中だった演出をやり直す
-function resumeSequences() {
-  const p = S.phase;
-  if (p === 'clock') startClock();
-  else if (p === 'testimony' && S.sub === 'speak') { speak(seq); }
-  else if (p === 'event') startEvent();
-  else if (p === 'reveal' && S.sub !== 'done') runReveal(seq);
-  else if (p === 'truth') runTruth(seq);
-  else if (p === 'investigate') { const my = seq; S.c.cast.filter(isCpu).forEach((ch) => wait(3000).then(() => { if (my === seq) cpuAct(ch); })); }
-}
 async function runTruth(my) {
   const solved = S.judge.solved;
   sound.stopBgm(800);
@@ -378,11 +618,35 @@ async function runTruth(my) {
   const el = stage.querySelector('#confText');
   if (el) await sound.say(el, confession(S.c), SHORT(S.c.culprit), { speed: 40 });
 }
-
+const keptSecrets = () => S.c.cast.filter((ch) => S.c.secrets[ch] && !S.exposed.includes(ch));
+function revealText(ch) {
+  const sec = S.c.secrets[ch]; if (!sec) return '';
+  const R = SECRET_REVEALS[sec.id] || {};
+  if (sec.partner) return R[`${ch}+${sec.partner}`] || R[`${sec.partner}+${ch}`] || '';
+  return R[ch] || '';
+}
 function showResult() {
   const j = S.judge;
   for (const p of S.c.cast) { const nm = nameOf(p); if (j.result[p].win && !isCpu(p)) S.wins[nm] = (S.wins[nm] || 0) + 1; }
   go('result');
+}
+
+// 読み込み直したとき、途中だった演出をやり直す
+function resumeSequences() {
+  const p = S.phase;
+  if (p === 'practice' && S.sub !== 'done') runPractice(seq);
+  else if (p === 'clock') startCycle(S.cur);
+  else if (p === 'testimony' && S.sub === 'speak') speak(seq);
+  else if (p === 'check') startCheck();
+  else if (p === 'event') startEvent();
+  else if (p === 'tsuikyu') {
+    if (S.sub === 'confront' || S.sub === 'confront-done') runConfront(seq);
+    else if (S.sub === 'interro') { if (S.ask && S.ask.answer != null) finishAsk(); else runAsk(seq); }
+    else cpuChatter(seq);
+  }
+  else if (p === 'reveal' && S.sub !== 'done') runReveal(seq);
+  else if (p === 'truth') runTruth(seq);
+  else if (p === 'investigate') { const my = seq; S.c.cast.filter(isCpu).forEach((ch) => wait(3000).then(() => { if (my === seq) cpuAct(ch); })); }
 }
 
 /* ================= 時計 ================= */
@@ -394,6 +658,7 @@ function tick() {
     S.deadline = 0;
     if (S.phase === 'testimony' && S.sub === 'input') endInput();
     else if (S.phase === 'investigate') endRound();
+    else if (S.phase === 'tsuikyu' && !S.sub) endTsuikyu();
     else if (S.phase === 'discuss') startVote();
     else if (S.phase === 'vote') endVote();
   }
@@ -402,15 +667,21 @@ function tick() {
 /* ================= スマホへ送る ================= */
 function pushAll() {
   if (!net || !S) return;
-  const host = hostUid();
+  const c = S.c;
   const pub = {
-    phase: S.phase, sub: S.sub, code: S.code, host, deadline: S.deadline || 0, now: Date.now(), round: S.round,
-    diff: S.diff, total: S.total, names: S.players.filter((p) => !p.cpu).map((p) => p.name),
-    nT: S.c ? S.c.nT : 0,
-    cast: S.c ? S.c.cast.map((ch) => ({ id: ch, player: nameOf(ch), cpu: isCpu(ch) })) : [],
-    turn: S.phase === 'testimony' ? S.order[S.turn] : null,
+    phase: S.phase, sub: S.sub, code: S.code, host: hostUid(), deadline: S.deadline || 0, now: Date.now(),
+    diff: S.diff, total: S.total, tempo: S.tempo, names: S.players.filter((p) => !p.cpu).map((p) => p.name),
+    nT: c ? c.nT : 0, cur: S.cur, secrets: hasSecrets(),
+    cast: c ? c.cast.map((ch) => ({ id: ch, player: nameOf(ch), cpu: isCpu(ch) })) : [],
+    turn: S.phase === 'testimony' ? order()[S.turn] : null,
+    order: c && S.cur >= 1 ? order() : [],
     votedN: Object.keys(S.votes || {}).length,
-    published: S.c ? S.published.map((x) => ({ ...publicClue(x.id), by: x.by })) : [],
+    published: c ? S.published.map((x) => ({ ...publicClue(x.id), by: x.by })) : [],
+    table: c ? c.cast.map((ch) => ({ id: ch, rows: TIMES.slice(0, c.nT).map((_, t) => saidAt(ch, t) ? { room: ROOM(S.T[ch][t].room), saw: S.T[ch][t].saw.map(SHORT) } : { room: '' }) })) : [],
+    points: S.phase === 'tsuikyu' ? S.points.map((p) => p.text) : [],
+    exposed: S.exposed,
+    conf: S.conf ? { by: S.conf.by, person: S.conf.person, time: S.conf.time, hit: S.sub === 'confront-done' ? S.conf.hit : null } : null,
+    ask: S.ask ? { by: S.ask.by, person: S.ask.person, text: S.ask.text, answer: S.ask.answer || '' } : null,
   };
   net.setPub(pub);
   for (const p of S.players) if (!p.cpu) net.setPriv(p.uid, privFor(p.uid));
@@ -421,6 +692,17 @@ function publicClue(id) {
   return { id, room: cl.room, kind: cl.kind, text: cl.text };
 }
 
+function secretFor(ch) {
+  const c = S.c, sec = c.secrets[ch];
+  const st = (SECRET_STORY[sec.id] || {})[ch] || {};
+  const ex = c.testimony[ch][sec.time];
+  let cover = st.cover;
+  if (!cover) cover = `${LINES[ch].lie.replace('{time}', TIMES[sec.time]).replace('{room}', ROOM(ex.room))}（嘘の部屋は自分で選んでよい）`;
+  const seen = c.records[ch][sec.time].saw.filter((q) => q !== sec.partner).map(SHORT);
+  return { name: SECRETS.find((x) => x.id === sec.id).name, time: TIMES[sec.time], room: ROOM(sec.room), partner: sec.partner ? SHORT(sec.partner) : null,
+    story: st.story || '', cover, seen, company: sec.lieKind === 'company' };
+}
+
 function privFor(uid) {
   if (!S.c || !S.seat[uid]) return { seated: false };
   const ch = S.seat[uid], c = S.c;
@@ -429,18 +711,27 @@ function privFor(uid) {
   const o = {
     seated: true, ch, side,
     roleText: ROLE_TEXT[side].replace('{culprit}', side === 'accomplice' ? FULL(c.culprit) : ''),
-    secret: sec ? { name: SECRETS.find((x) => x.id === sec.id).name, time: TIMES[sec.time], room: ROOM(sec.room), partner: sec.partner ? SHORT(sec.partner) : null } : null,
+    secret: sec ? secretFor(ch) : null,
+    tie: TIES[ch][c.motives[ch]],
+    exposed: S.exposed.includes(ch),
+    willLine: ['will', 'secrets', 'result'].includes(S.phase) ? WILL.items[ch][c.motives[ch]] : null,
     sheet: recordSheet(c, ch),
     path: c.paths[ch],
     practice: testimonyLine(c, ch, 0, S.T),
-    myTurn: S.phase === 'testimony' && S.sub === 'input' && S.order[S.turn] === ch,
+    myTurn: S.phase === 'testimony' && S.sub === 'input' && order()[S.turn] === ch,
     sent: !!S.got?.[ch],
-    defaultRows: c.records[ch].slice(1).map((r) => ({ room: r.room, saw: r.saw })),
+    trueRow: S.cur >= 1 ? { room: c.records[ch][S.cur].room, saw: c.records[ch][S.cur].saw } : null,
     act: S.phase === 'investigate' || S.phase === 'findings' ? (S.acts[ch] || null) : null,
     canInquire: !S.inquired[ch],
+    canConceal: ch === c.culprit && !S.concealed,
+    ownClues: ch === c.culprit ? c.clues.filter((x) => x.owner === ch && ['item', 'weapon'].includes(x.kind) && (x.time ?? 0) <= S.cur).map((x) => ({ id: x.id, text: x.text, room: x.room })) : [],
+    traces: knownTraces(ch).map((cl) => ({ id: cl.id, text: cl.text, room: ROOM(cl.room) })),
+    usedConf: !!S.usedConf[ch], usedAsk: !!S.usedAsk[ch],
+    asked: S.phase === 'tsuikyu' && S.sub === 'interro' && S.ask && S.ask.person === ch && S.ask.answer == null ? S.ask.text : null,
     vote: S.votes?.[ch] || null,
   };
   if (o.act && o.act.kind === 'inquire') o.act = { ...o.act, roomName: ROOM(o.act.room) };
+  if (o.act && o.act.found) o.act = { ...o.act, found: o.act.found.map((f) => { const cl = clueOf(f.id); return { ...f, mine: cl.kind === 'secret' && (cl.owner === ch || cl.partner === ch) }; }) };
   if (S.phase === 'result' && S.judge) {
     o.result = S.judge.result[ch];
     o.hind = hindsight(c, S.T, { searches: S.searches, votes: S.votes })[ch]?.text || '';
@@ -453,7 +744,11 @@ function privFor(uid) {
 function redraw(force = false) { if (force) shown = ''; render(); }
 
 function render() {
-  const key = `${S.phase}|${S.sub}|${S.turn}|${S.round}|${S.shownBallots}|${S.phase === 'lobby' ? JSON.stringify([S.players, S.diff, S.total]) : ''}|${S.phase === 'investigate' ? Object.keys(S.acts).filter((k) => S.acts[k].done).length : ''}|${S.phase === 'vote' ? Object.keys(S.votes).length : ''}|${S.phase === 'testimony' && S.sub === 'input' ? JSON.stringify(S.got) : ''}`;
+  const key = [S.phase, S.sub, S.turn, S.cur, S.shownBallots,
+    S.phase === 'lobby' ? JSON.stringify([S.players, S.diff, S.total, S.tempo]) : '',
+    S.phase === 'investigate' ? Object.keys(S.acts).filter((k) => S.acts[k].done).length : '',
+    S.phase === 'vote' ? Object.keys(S.votes).length : '',
+    S.phase === 'testimony' && S.sub === 'input' ? JSON.stringify(S.got) : ''].join('|');
   if (key === shown) return;
   shown = key;
   const f = VIEWS[S.phase]; if (!f) return;
@@ -462,35 +757,35 @@ function render() {
   tick();
 }
 
-const phasebar = (active, right = '') => `<div class="pbar"><div class="phs">${PHASES.map((p) => p === active ? `<b>${p}</b>` : `<span>${p}</span>`).join('<i>―</i>')}</div>${right}</div>`;
+const phasebar = (active, right = '') => `<div class="pbar"><div class="phs">${phases().map((p) => p === active ? `<b>${p}</b>` : `<span>${p}</span>`).join('<i>―</i>')}</div>${right}</div>`;
 const timerBox = (label = '残り時間') => `<div class="tbox"><small>${label}</small><b id="timer"></b></div>`;
 const header = (label, title) => `<div class="hd"><span>${esc(label)}</span><h1>${esc(title)}</h1></div>`;
 const tok = (ch) => `<i class="tki">${mark(ch)}</i>`;
 
-function table(focus, { upto = 99, conflicts = [], speaking = null } = {}) {
+function table(focus, { conflicts = [], speaking = null } = {}) {
   const c = S.c, T = S.T;
   const bad = new Set(); conflicts.forEach((k) => k.people.forEach((p) => bad.add(`${p}-${k.time}`)));
-  const rows = S.order.map((ch, i) => {
+  const practiceBlank = S.phase === 'practice';
+  const rows = S.base.map((ch) => {
     const cells = [];
     for (let t = 0; t < c.nT; t++) {
-      const filled = t === 0 || i < upto;
-      const txt = filled ? ROOM(T[ch][t].room) : '';
-      const ng = bad.has(`${ch}-${t}`);
+      const txt = practiceBlank ? '' : (saidAt(ch, t) ? ROOM(T[ch][t].room) : '');
+      const ng = bad.has(`${ch}-${t}`) && txt;
       cells.push(`<td class="${t === focus ? 'fc' : ''}" data-cell="${ch}-${t}">${ng ? `<span class="ng">${esc(txt)}</span>` : esc(txt)}</td>`);
     }
-    return `<tr class="${speaking === ch ? 'now' : ''}"><th>${mark(ch, 18)} ${esc(SHORT(ch))}<small class="pn">${esc(nameOf(ch))}</small></th>${cells.join('')}</tr>`;
+    const ex = S.exposed.includes(ch);
+    return `<tr class="${speaking === ch ? 'now' : ''}"><th>${mark(ch, 18)} ${esc(SHORT(ch))}<small class="pn">${esc(nameOf(ch))}</small>${ex ? '<span class="mini-st">醜聞</span>' : ''}</th>${cells.join('')}</tr>`;
   }).join('');
   return `<table class="t"><thead><tr><th>人物</th>${TIMES.slice(0, c.nT).map((t, i) => `<th class="${i === focus ? 'fc' : ''}">${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-function plan(time, { tokens = true, only = null } = {}) {
-  const c = S.c;
+function plan(time, { tokens = true } = {}) {
   let html = `<div class="plan">${PLAN_SVG}<div class="scene" style="${sceneStyle()}">現場</div>`;
-  if (tokens && time != null) {
+  if (tokens && time != null && S.phase !== 'practice') {
     const byRoom = {};
-    for (const ch of (only || S.order)) { const r = S.T[ch][time]?.room; if (r) (byRoom[r] = byRoom[r] || []).push(ch); }
+    for (const ch of S.base) { if (!saidAt(ch, time)) continue; const r = S.T[ch][time]?.room; if (r) (byRoom[r] = byRoom[r] || []).push(ch); }
     for (const [r, list] of Object.entries(byRoom)) {
-      const [x, y, w, h] = PLAN_BOX[r];
+      const [x, y, w] = PLAN_BOX[r];
       list.forEach((ch, i) => {
         const perRow = Math.max(1, Math.floor((w - 40) / 86));
         const col = i % perRow, row = Math.floor(i / perRow);
@@ -503,18 +798,19 @@ function plan(time, { tokens = true, only = null } = {}) {
   return html + '</div>';
 }
 const sceneStyle = () => S.c.crime.room === 'bedroom' ? 'left:556px;top:226px' : 'left:150px;top:226px';
-
 function sheet(inner, cls = '') { return `<div class="sheet ${cls}">${inner}</div>`; }
 
 function evidenceList(limit = 8) {
   const items = S.published.slice(-limit).map((x) => {
     const cl = clueOf(x.id);
-    const stamp = cl.kind === 'secret' ? '<span class="stamp">醜聞</span>' : '';
-    return `<li><b>${esc(ROOM(cl.room))}</b><span>${esc(cl.text)}${stamp}</span></li>`;
+    const tag = cl.kind === 'secret' ? '<span class="trace">秘密の痕跡</span>' : '';
+    return `<li><b>${esc(ROOM(cl.room))}</b><span>${esc(cl.text)}${tag}</span></li>`;
   }).join('');
   const more = S.published.length > limit ? `<li class="none">ほか、前に公開された手がかりが ${S.published.length - limit} 件</li>` : '';
   return `<ul class="ev ${S.published.length > 6 ? 'many' : ''}">${items || '<li class="none">まだ公開された手がかりはありません</li>'}${more}</ul>`;
 }
+
+const dlgBox = (ch, id) => `<div class="dlg"><img src="${portrait(ch)}" alt="${esc(FULL(ch))}の肖像"><div><b>${mark(ch, 24)} ${esc(FULL(ch))}<small>${esc(nameOf(ch))}</small></b><p id="${id}"></p></div></div>`;
 
 const VIEWS = {
   lobby() {
@@ -528,14 +824,10 @@ const VIEWS = {
       <div class="lobby-title"><span>探偵遊戯　其ノ一</span><h1>白鷺館事件</h1></div>
       <div class="lobby-join">
         <div class="qr" id="qr"></div>
-        <div class="col">
-          <small>スマホで読み取るか、下の番号を入れて参加</small>
-          <div class="code">${esc(S.code || '')}</div>
-          <small class="url">${esc(url)}</small>
-        </div>
+        <div class="col"><small>スマホで読み取るか、下の番号を入れて参加</small><div class="code">${esc(S.code || '')}</div><small class="url">${esc(url)}</small></div>
       </div>
       ${sheet(`<h2>参加者</h2><ol class="plist">${list}</ol>
-        <p class="note">難しさ：<b>${DIFF_NAME[S.diff]}</b>　人数：<b>${S.total}人</b>（足りない分はCPU）</p>
+        <p class="note">難しさ：<b>${DIFF_NAME[S.diff]}</b>　人数：<b>${S.total}人</b>（足りない分はCPU）　テンポ：<b>${TEMPO_NAME[S.tempo]}</b></p>
         <p class="note">最初に参加した人が進行役です。進行役のスマホで始めます。</p>`, 'lobby-sheet')}
       ${sound.on ? '' : '<button class="tvbtn sound" id="snd">音を出す</button>'}
       ${phasebar('', '<span class="hint">テレビの N キーでも次へ進めます</span>')}
@@ -547,7 +839,24 @@ const VIEWS = {
       <figcaption><b>${mark(ch, 20)} ${esc(FULL(ch))}</b><small>${esc(ROLE(ch))}</small><span class="pl">${isCpu(ch) ? 'CPU' : esc(nameOf(ch))}</span></figcaption></figure>`).join('');
     return `<div class="bp">${header('今夜の顔ぶれ', '顔合わせ')}
       <div class="cards n${S.c.cast.length}">${cards}</div>
-      ${phasebar('事件発生', '<span class="hint">スマホで自分の役と秘密を確かめてください</span>')}</div>`;
+      ${phasebar('事件発生', '<span class="hint">スマホの「役と秘密」で、自分の役と秘密を確かめてください</span>')}</div>`;
+  },
+  rules() {
+    const steps = [
+      ['証言', '時計が進むたびに、一人ずつ順に、その時刻にどこにいて誰を見たかを言う。順番は時刻ごとに一つずつずれる。嘘をつくかどうかは自分で決める'],
+      ['捜査', 'その時刻までに残った手がかりを探す。部屋を調べるか、一度だけ、前の時刻の本当の居場所を照会する。見つけた手がかりは、公開するか伏せるかを選ぶ'],
+      hasSecrets() ? ['追及と突き付け', '全員が、事件とは別の秘密を抱えている。秘密の痕跡を、その人の証言に突き付けて当たれば、秘密が暴かれ「醜聞」になる。暴かれた嘘は、事件とは関係がなかったと分かる']
+        : ['追及', 'その時刻の食い違いを、全員で問い詰める。今夜は秘密のない、やさしい事件'],
+      ['評決', '最多票の一人が逮捕される。同数なら逮捕なし。犯人が捕まれば無実の人の勝ち、逃げ切れば犯人と共犯の勝ち'],
+    ];
+    return `<div class="bp">${header('遊び方', '今夜のきまり')}
+      <ol class="rules">${steps.map(([h, t], i) => `<li><span class="no">${i + 1}</span><div><b>${esc(h)}</b><p>${esc(t)}</p></div></li>`).join('')}</ol>
+      ${sheet(`<h2>勝ち負けと判子</h2><p>点数はありません。勝ちか負けかと、秘密の判子が一つ。</p>
+        ${hasSecrets() ? `<p class="pair"><span class="st keep">秘密を守った</span>最後まで秘密を暴かれなかった</p>
+        <p class="pair"><span class="st exp">醜聞</span>突き付けで秘密を暴かれた</p>
+        <p>突き付けは一人一回。尋問（「はい・いいえ」で答えさせる問い）も一人一回。</p>` : '<p>尋問（「はい・いいえ」で答えさせる問い）は一人一回。</p>'}
+        <p class="foot">当主は今夜、「明日、遺言書を書き換える」と告げていた。全員に、当主との因縁がある。</p>`, 'side rulesheet')}
+      ${phasebar('事件発生', '<span class="hint">進行役のスマホで次へ</span>')}</div>`;
   },
   gogai() {
     const g = gogai(S.c, S.gogaiV);
@@ -555,58 +864,59 @@ const VIEWS = {
     return `<div class="news">
       <div class="nhead"><div class="v brand">白鷺日報</div><div class="v date">十一月三日　夜</div></div>
       <div class="nhl"><div class="v big">${esc(g.headline[0])}</div><div class="v big inv">${esc(g.headline[1])}</div></div>
-      <div class="nsub"><div class="v">${esc(g.sub[0])}</div><div class="v lo">${esc(g.sub[1])}</div></div>
-      <div class="v nbody">${g.body.map((b) => `<p>　${esc(b)}</p>`).join('')}</div>
+      <div class="nsub"><div class="v">${vnum(g.sub[0])}</div><div class="v lo">${vnum(g.sub[1])}</div></div>
+      <div class="v nbody">${[g.body[0], g.body[1] + WILL_RUMOR, g.body[2]].map((b) => `<p>　${vnum(b)}</p>`).join('')}</div>
       <figure class="nfig"><img src="img/mansion.jpg" alt="嵐の夜の白鷺館"><figcaption>${esc(g.caption)}</figcaption></figure>
       <div class="nfoot"><div class="v vlab">容疑者</div><ul>${sus}</ul></div>
     </div>`;
   },
   practice() {
-    const k = S.c.practice;
     return `<div class="bp">${header('練習の回', '21:00 の証言')}
       ${plan(0)}
-      ${sheet(`<h2>行動表</h2>${table(0, { upto: 0, conflicts: [{ time: 0, people: k.people }] })}`, 'side')}
-      <div class="dlg narr"><p id="narr"></p></div>
+      ${sheet(`<h2>行動表</h2>${table(0)}`, 'side')}
+      <div class="dlg" id="pdlg"></div>
+      <div class="dlg narr low"><p id="narr"></p></div>
       ${phasebar('練習', '<span class="hint">進行役のスマホで次へ</span>')}</div>`;
   },
   clock() {
-    return `<div class="bp">${header('証言', '時計')}
-      <div class="clockL"><small>時刻が進みました</small><b>21:15</b><p>この時刻に、どこにいたか。<br>誰を見たか。</p></div>
-      ${clockSvg()}
-      ${phasebar('証言', `<span class="hint">次は ${TIMES.slice(1, S.c.nT).join('・')} の申告です</span>`)}</div>`;
+    const t = S.cur;
+    return `<div class="bp">${header(curLabel(), '時計')}
+      <div class="clockL"><small>時刻が進みました</small><b>${TIMES[t]}</b><p class="house">${esc(HOUSE_LINES[t]?.[S.house[t] || 0] || '')}</p></div>
+      ${clockSvg((t - 1) * 15, t * 15)}
+      ${phasebar(TIMES[t], `<span class="hint">証言の順：${order().map(SHORT).join('　')}</span>`)}</div>`;
   },
   testimony() {
-    const ch = S.order[S.turn];
+    const ch = order()[S.turn];
     const speaking = S.sub === 'speak';
-    const focus = S.c.nT - 1;
-    return `<div class="bp">${header('事件記録', '白鷺館　当主殺害事件')}
+    return `<div class="bp">${header(`${TIMES[S.cur]} の証言`, '白鷺館　当主殺害事件')}
       <div class="turn"><small>証言中</small><b>${mark(ch, 30)} ${esc(SHORT(ch))}<span>${esc(nameOf(ch))}</span></b></div>
-      ${plan(focus, { only: S.order.slice(0, S.turn) })}
-      ${sheet(`<h2>行動表</h2>${table(focus, { upto: S.turn, speaking: ch })}`, 'side')}
-      ${speaking ? `<div class="dlg"><img src="${portrait(ch)}" alt="${esc(FULL(ch))}の肖像"><div><b>${mark(ch, 24)} ${esc(FULL(ch))}<small>${esc(nameOf(ch))}</small></b><p id="dlgText"></p></div></div>`
-        : `<div class="dlg wait"><p>${esc(SHORT(ch))}が、スマホで証言を書いています。</p></div>`}
-      ${phasebar('証言', speaking ? '' : timerBox('申告まで'))}</div>`;
+      ${plan(S.cur)}
+      ${sheet(`<h2>行動表</h2>${table(S.cur, { speaking: ch })}`, 'side')}
+      ${speaking ? dlgBox(ch, 'dlgText') : `<div class="dlg wait"><p>${esc(SHORT(ch))}が、スマホで ${TIMES[S.cur]} の証言を書いています。</p></div>`}
+      ${phasebar(TIMES[S.cur], speaking ? '' : timerBox('申告まで'))}</div>`;
   },
-  table() {
-    const ks = findConflicts(cc());
-    return `<div class="bp">${header('証言が出そろいました', '行動表')}
-      ${plan(S.c.crime.time)}
-      ${sheet(`<h2>行動表</h2>${table(S.c.crime.time, { upto: 99, conflicts: ks })}<p class="foot">赤い丸は、食い違っている証言です（${ks.length}件）。</p>`, 'side')}
-      ${phasebar('証言', '<span class="hint">次は捜査です</span>')}</div>`;
+  check() {
+    const ks = findConflicts(cc()).filter((k) => k.time <= S.cur);
+    const n = ks.filter((k) => k.time === S.cur).length;
+    return `<div class="bp">${header(`${TIMES[S.cur]} の証言が出そろった`, '行動表')}
+      ${plan(S.cur)}
+      ${sheet(`<h2>行動表</h2>${table(S.cur, { conflicts: ks })}<p class="foot">${n ? `${TIMES[S.cur]} の食い違いは ${n} 件。` : `${TIMES[S.cur]} の証言に、食い違いはない。`}</p>`, 'side')}
+      <div class="dlg narr low"><p>次は捜査です。${TIMES[S.cur]} までに残った手がかりを探します。</p></div>
+      ${phasebar(TIMES[S.cur])}</div>`;
   },
   investigate() {
     const done = S.c.cast.map((ch) => `<li class="${S.acts[ch]?.done ? 'ok' : ''}">${mark(ch, 20)} ${esc(SHORT(ch))}<small>${S.acts[ch]?.done ? '済' : '捜査中'}</small></li>`).join('');
-    return `<div class="bp">${header(`捜査　第${S.round === 1 ? '一' : '二'}回`, '部屋を調べる・記録を照会する')}
+    return `<div class="bp">${header(`${TIMES[S.cur]} までの捜査`, '部屋を調べる・記録を照会する')}
       ${plan(null, { tokens: false })}
       ${sheet(`<h2>公開された手がかり</h2>${evidenceList()}<h2 class="mt">捜査の進み</h2><ul class="done">${done}</ul>`, 'side')}
-      ${phasebar(S.round === 1 ? '捜査Ⅰ' : '捜査Ⅱ', timerBox())}</div>`;
+      ${phasebar(TIMES[S.cur], timerBox())}</div>`;
   },
   findings() {
     const rows = S.c.cast.map((ch) => {
       const a = S.acts[ch] || {};
-      const what = a.kind === 'search' ? `${ROOM(a.room)}を調べた` : a.kind === 'inquire' ? '記録を照会した' : '何もしなかった';
+      const what = a.kind === 'search' || a.kind === 'conceal' ? `${ROOM(a.room)}を調べた` : a.kind === 'inquire' ? '記録を照会した' : '何もしなかった';
       const pl = a.pub || [];
-      const pubs = pl.slice(0, 3).map((id) => { const cl = clueOf(id); return `<li>${esc(cl.text)}${cl.kind === 'secret' ? '<span class="stamp">醜聞</span>' : ''}</li>`; }).join('') + (pl.length > 3 ? `<li>ほか ${pl.length - 3} 件</li>` : '');
+      const pubs = pl.slice(0, 3).map((id) => { const cl = clueOf(id); return `<li>${esc(cl.text)}${cl.kind === 'secret' ? '<span class="trace">秘密の痕跡</span>' : ''}</li>`; }).join('') + (pl.length > 3 ? `<li>ほか ${pl.length - 3} 件</li>` : '');
       let say = '';
       if (isCpu(ch)) {
         const L = LINES[ch];
@@ -615,25 +925,37 @@ const VIEWS = {
       return `<div class="fr"><img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 20)} ${esc(SHORT(ch))}<small>${esc(nameOf(ch))}</small><em>${esc(what)}</em></b>
         ${pubs ? `<ul>${pubs}</ul>` : '<p class="none">公開した手がかりはない</p>'}${say ? `<q>${esc(say)}</q>` : ''}</div></div>`;
     }).join('');
-    return `<div class="bp">${header(`捜査　第${S.round === 1 ? '一' : '二'}回の結果`, '捜査の報告')}
+    return `<div class="bp">${header(`${TIMES[S.cur]} までの捜査の結果`, '捜査の報告')}
       <div class="finds">${rows}</div>
-      ${phasebar(S.round === 1 ? '捜査Ⅰ' : '捜査Ⅱ', '<span class="hint">進行役のスマホで次へ</span>')}</div>`;
+      ${phasebar(TIMES[S.cur], '<span class="hint">進行役のスマホで次へ</span>')}</div>`;
   },
   event() {
     const e = midEvent(S.c);
     return `<div class="full"><img src="img/${EVENT_IMG[e.id]}.jpg" alt="${esc(e.name)}">
-      <div class="vt"><p class="vlab">途中の出来事</p><h1>${esc(e.out.replace(/^──/, ''))}</h1><p id="evBack" hidden>${esc(e.back)}</p></div></div>`;
+      <div class="vt"><p class="vlab">途中の出来事</p><h1>${vnum(e.out.replace(/^──/, ''))}</h1><p id="evBack" hidden>${vnum(e.back)}</p></div></div>`;
+  },
+  tsuikyu() {
+    if (S.sub === 'confront' || S.sub === 'confront-done') return confrontView();
+    if (S.sub === 'interro') return interroView();
+    const ks = findConflicts(cc()).filter((k) => k.time <= S.cur);
+    const pts = S.points.map((p) => `<li>${esc(p.text)}</li>`).join('') || `<li class="none">${TIMES[S.cur]} の証言に、目立った食い違いはない。</li>`;
+    return `<div class="bp">${header(`${TIMES[S.cur]} の追及`, '追及')}
+      <div class="points"><h2>論点</h2><ol>${pts}</ol>
+        <p class="how">${hasSecrets() ? '秘密の痕跡を証言に突き付けるときは、スマホの「突き付ける」から。' : ''}「はい・いいえ」で答えさせるときは「尋問する」から。どちらも一人一回。</p></div>
+      ${sheet(`<h2>行動表</h2>${table(S.cur, { conflicts: ks })}<h2 class="mt">公開された手がかり</h2>${evidenceList(5)}`, 'side')}
+      <div class="dlg cpu" id="cpuLine" hidden></div>
+      ${phasebar(TIMES[S.cur], timerBox())}</div>`;
   },
   discuss() {
     const ks = findConflicts(cc());
-    return `<div class="bp">${header('評決の前に', '話し合い')}
-      ${sheet(`<h2>行動表</h2>${table(S.c.crime.time, { upto: 99, conflicts: ks })}`, 'left')}
+    return `<div class="bp">${header('評決の前に', '最後の話し合い')}
+      ${sheet(`<h2>行動表</h2>${table(-1, { conflicts: ks })}`, 'left')}
       ${sheet(`<h2>公開された手がかり</h2>${evidenceList(12)}`, 'side')}
       ${phasebar('評決', timerBox())}</div>`;
   },
   vote() {
     return `<div class="full"><img src="img/scene-verdict.jpg" alt="扉へ向かう足跡">
-      <div class="vt"><h1>犯人は、この中に</h1><p>手元のスマホで、犯人だと思う一人を選んでください。</p><p class="cnt">投票 ${Object.keys(S.votes).length} / ${S.c.cast.length}</p></div>
+      <div class="vt"><h1>犯人は、この中に</h1><p>手元のスマホで、犯人だと思う一人を選んでください。</p><p class="cnt">投票　${vnum(String(Object.keys(S.votes).length))}人　${vnum(String(S.c.cast.length))}人中</p></div>
       ${phasebar('評決', timerBox())}</div>`;
   },
   reveal() {
@@ -656,27 +978,74 @@ const VIEWS = {
         <div class="ctext"><small>真相</small><h2>${mark(ch, 34)} ${esc(FULL(ch))}</h2><p id="confText"></p></div></div>
     </div>`;
   },
+  // 遺言書（短く）：犯人の行を大きく、残りは小さくまとめる
   will() {
     const w = will(S.c);
-    const items = w.items.filter((it) => S.c.cast.includes(it.who)).map((it) => `<li class="${it.culprit ? 'cul' : ''}"><b>${mark(it.who, 18)} ${esc(SHORT(it.who))}</b><span>${esc(it.text)}</span></li>`).join('');
+    const cul = w.items.find((it) => it.culprit);
+    const rest = w.items.filter((it) => !it.culprit && S.c.cast.includes(it.who)).map((it) => `<li><b>${mark(it.who, 16)} ${esc(SHORT(it.who))}</b><span>${esc(it.text)}</span></li>`).join('');
     return `<div class="full"><img src="img/scene-will.jpg" alt="封を切る手元">
-      <div class="will"><small>隠された遺言書</small><h1>${esc(w.heading)}</h1><p class="intro">${esc(w.intro)}</p><ul>${items}</ul><p class="epi">${esc(w.epilogue)}</p></div></div>`;
+      <div class="will"><small>隠された遺言書</small><h1>${esc(w.heading).replace('（', '<br><small class="sub">（')}${w.heading.includes('（') ? '</small>' : ''}</h1>
+        <p class="intro">${esc(w.intro)}</p>
+        <div class="culw"><b>${mark(cul.who, 22)} ${esc(SHORT(cul.who))}へ</b><p>${esc(cul.text)}</p></div>
+        <ul class="restw">${rest}</ul><p class="epi">${esc(w.epilogue)}</p></div></div>`;
+  },
+  // 守り切った秘密だけを明かす（暴かれた秘密は、追及のときに本人が語っている）
+  secrets() {
+    const rows = keptSecrets().map((ch) => {
+      const sec = S.c.secrets[ch];
+      return `<li><img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 20)} ${esc(SHORT(ch))}<small>${esc(SECRETS.find((x) => x.id === sec.id).name)}</small><span class="st keep">秘密を守った</span></b><p>${esc(revealText(ch))}</p></div></li>`;
+    }).join('');
+    return `<div class="bp">${header('最後まで守られた秘密', '秘密の行方')}
+      <ul class="secrets">${rows}</ul>
+      ${phasebar('評決', '<span class="hint">進行役のスマホで次へ</span>')}</div>`;
   },
   result() {
     const j = S.judge;
     const rows = S.c.cast.map((ch) => {
       const r = j.result[ch];
-      const stamp = r.secret === 'kept' ? '<span class="st keep">秘密を守った</span>' : r.secret === 'exposed' ? '<span class="st exp">醜聞</span>' : '';
+      const sname = S.c.secrets[ch] ? `<small class="sn">${esc(SECRETS.find((x) => x.id === S.c.secrets[ch].id).name)}</small>` : '';
+      const stamp = (r.secret === 'kept' ? '<span class="st keep">秘密を守った</span>' : r.secret === 'exposed' ? '<span class="st exp">醜聞</span>' : '') + sname;
       const nm = nameOf(ch);
       return `<tr class="${r.win ? 'win' : ''}"><th><span class="who"><img src="${portrait(ch)}" alt="">${mark(ch, 20)} ${esc(SHORT(ch))}<small class="pn">${isCpu(ch) ? 'CPU' : esc(nm)}</small></span></th>
         <td>${SIDE_NAME[r.side]}</td><td class="wl">${r.win ? '勝ち' : '負け'}</td><td>${stamp}</td><td class="wins">${isCpu(ch) ? '' : `${S.wins[nm] || 0}勝`}</td></tr>`;
     }).join('');
     const head = j.solved ? `${esc(FULL(S.c.culprit))}は逮捕された。探偵側の勝ち。` : j.arrested ? `逮捕されたのは無実の${esc(SHORT(j.arrested))}。犯人の逃げ切り。` : '票が並び、逮捕なし。犯人の逃げ切り。';
     return `<div class="bp">${header('最終結果', head)}
-      ${sheet(`<table class="t resT"><thead><tr><th>人物</th><th>役</th><th>結果</th><th>秘密</th><th>通算</th></tr></thead><tbody>${rows}</tbody></table>`, 'result')}
+      ${sheet(`<table class="t resT"><thead><tr><th>人物</th><th>役</th><th>結果</th><th>秘密</th><th>通算</th></tr></thead><tbody>${rows}</tbody></table>`, `result n${S.c.cast.length}`)}
       ${phasebar('評決', '<span class="hint">進行役のスマホで「もう一度」</span>')}</div>`;
   },
 };
+
+// 突き付けの見せ場
+function confrontView() {
+  const f = S.conf, by = f.by, p = f.person, cl = clueOf(f.clueId);
+  const done = S.sub === 'confront-done';
+  const who = f.who && f.who.length ? f.who : [p];
+  const exl = who.map((q) => `<div class="exl ${done ? 'show' : ''}"><img src="${portrait(q)}" alt="${esc(FULL(q))}の肖像"><div><b>${mark(q, 26)} ${esc(FULL(q))}<small>${esc(nameOf(q))}</small></b><p id="ex-${q}">${done ? esc(EXPOSE_LINES[f.secret]?.[q] || '') : ''}</p></div></div>`).join('');
+  const sh = done ? 'show' : '';
+  return `<div class="cf">
+    <div class="cf-by"><img src="${portrait(by)}" alt=""><div><small>突き付けた者</small><b>${mark(by, 22)} ${esc(SHORT(by))}<span>${esc(nameOf(by))}</span></b><p id="cfCall">${done ? CONFRONT.call : ''}</p></div></div>
+    <div class="cf-trace ${sh}" id="cfTrace"><small>秘密の痕跡　${esc(ROOM(cl.room))}</small><p>${esc(cl.text)}</p></div>
+    <div class="cf-target"><img src="${portrait(p)}" alt="${esc(FULL(p))}の肖像"><b>${mark(p, 30)} ${esc(FULL(p))}</b><small>${esc(nameOf(p))}</small></div>
+    <div class="cf-line ${sh}" id="cfLine"><small>${TIMES[f.time]} の証言</small><p id="cfQuote">${done ? esc(`「${testimonyLine(S.c, p, f.time, S.T)}」`) : ''}</p></div>
+    ${f.hit ? `<div class="cf-stamp ${sh}" id="cfStamp"><span>醜聞</span><small>${esc(SECRETS.find((x) => x.id === f.secret)?.name || '')}</small></div>
+      <div class="cf-expose ${sh}" id="cfExpose">${exl}</div>`
+      : `<div class="cf-reject ${sh}" id="cfReject"><b>${esc(CONFRONT.rejected)}</b><p>${esc(CONFRONT.rejectedSub.replace('{who}', SHORT(p)).replace('{time}', TIMES[f.time]))}</p></div>`}
+  </div>`;
+}
+
+// 尋問の対面：問う人と答える人の肖像、問い、判の答え
+function interroView() {
+  const a = S.ask;
+  const face = (ch, role, x) => `<div class="iface" style="left:${x}px"><span>${role}</span><img src="${portrait(ch)}" alt="${esc(FULL(ch))}の肖像"><b>${mark(ch, 26)} ${esc(FULL(ch))}</b><small>${esc(nameOf(ch))}</small></div>`;
+  const ans = a.answer === 'yes' ? 'はい' : a.answer === 'no' ? 'いいえ' : a.answer === 'none' ? '無言' : '';
+  return `<div class="bp">${header(`${TIMES[S.cur]} の追及`, '尋問')}
+    ${face(a.by, '問う', 56)}${face(a.person, '答える', 1534)}
+    <div class="iq"><div class="qbox"><span>問</span><p id="askText">${a.answer != null ? esc(a.text) : ''}</p></div>
+      <div class="ans"><span>答</span><div class="istamp ${a.answer != null ? 'show' : ''}" id="askStamp"><span>${ans}</span></div></div>
+      <p class="ansline" id="askAns"></p></div>
+    ${phasebar(TIMES[S.cur], `<span class="hint">答えは${esc(SHORT(a.person))}のスマホで選びます。嘘をついても構いません</span>`)}</div>`;
+}
 
 const AFTER = {
   lobby() {
@@ -687,24 +1056,23 @@ const AFTER = {
   },
   meet() { sound.bgm('kaimaku'); },
   gogai() { sound.se('kaminari', 0.7); },
-  async practice() {
-    sound.bgm('shougen');
-    const my = seq, k = S.c.practice, el = stage.querySelector('#narr');
-    const lines = [NARRATION.practice.intro,
-      NARRATION.practice.point.replace('{a}', SHORT(k.people[0])).replace('{b}', SHORT(k.people[1])).replace('{room}', ROOM(S.T[k.people[0]][0].room)),
-      NARRATION.practice.lesson, NARRATION.practice.go];
-    for (const l of lines) { if (my !== seq || !el) return; await sound.say(el, l); await wait(1800); }
+  practice() { sound.bgm('shougen'); },
+  // 周ごとに表情を変える：犯行の時刻の周は雷と雨音だけ、ほかは証言の曲
+  clock() {
+    sound.se('furiko-loop', 0.7); setTimeout(() => sound.se('hari'), 1200);
+    if (S.cur === S.c.crime.time) { sound.stopBgm(600); sound.setRain(true); setTimeout(() => sound.se('kaminari', 0.9), 1800); }
+    else sound.bgm('shougen');
   },
-  clock() { sound.se('furiko-loop', 0.7); setTimeout(() => sound.se('hari'), 1200); },
-  testimony() { sound.bgm('shougen'); },
+  testimony() { if (S.cur !== S.c.crime.time) sound.bgm('shougen'); },
   investigate() { sound.bgm('shougen'); },
+  tsuikyu() { if (!S.sub) { sound.bgm('hyouketsu'); if (S.cpuLine) showCpuLine(); } },
   discuss() { sound.bgm('hyouketsu'); },
   vote() { sound.bgm('hyouketsu'); },
   will() { sound.se('fuutou'); },
   result() { sound.bgm('shinsou'); },
 };
 
-function clockSvg() {
+function clockSvg(m0, m1) {
   const cx = 1260, cy = 500, R = 330; let s = '';
   for (let i = 0; i < 60; i++) {
     const a = (i * 6 - 90) * Math.PI / 180, r1 = R - (i % 5 === 0 ? 26 : 12);
@@ -714,10 +1082,11 @@ function clockSvg() {
     const a = (i * 30 - 90) * Math.PI / 180, r = R - 72;
     s += `<text x="${cx + r * Math.cos(a)}" y="${cy + r * Math.sin(a) + 14}" text-anchor="middle" class="num">${n}</text>`;
   });
+  const h = (m) => 270 + m / 2, mm = (m) => m * 6;
   return `<svg class="clock" width="1920" height="962" viewBox="0 0 1920 962" aria-hidden="true">
     <circle cx="${cx}" cy="${cy}" r="${R + 18}" fill="#0f2438" stroke="#eef2f5" stroke-width="2"/>${s}
-    <line class="hourH" x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - 180}" stroke="#eef2f5" stroke-width="10" stroke-linecap="round" style="transform-origin:${cx}px ${cy}px"/>
-    <line class="minH" x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - 220}" stroke="#eef2f5" stroke-width="5" stroke-linecap="round" style="transform-origin:${cx}px ${cy}px"/>
+    <line class="hand" x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - 180}" stroke="#eef2f5" stroke-width="10" stroke-linecap="round" style="transform-origin:${cx}px ${cy}px;--from:${h(m0)}deg;--to:${h(m1)}deg"/>
+    <line class="hand" x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - 220}" stroke="#eef2f5" stroke-width="5" stroke-linecap="round" style="transform-origin:${cx}px ${cy}px;--from:${mm(m0)}deg;--to:${mm(m1)}deg"/>
     <circle cx="${cx}" cy="${cy}" r="12" fill="#eef2f5"/></svg>`;
 }
 

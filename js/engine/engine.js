@@ -165,17 +165,17 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds }) {
   // 6. 手がかり
   const clues = [];
   const add = (o) => clues.push({ id: `c${clues.length + 1}`, ...o });
-  add({ room: crimeRoom, kind: 'item', owner: culprit, text: `${CHARACTERS[culprit].item}が落ちていた`, points: culprit });
+  add({ room: crimeRoom, kind: 'item', owner: culprit, text: `${CHARACTERS[culprit].item}が落ちていた`, points: culprit, time: crimeTime });
   const weaponRoom = hideRoom;
-  add({ room: weaponRoom, kind: 'weapon', owner: culprit, text: `${crime.weapon}が隠されていた。${CHARACTERS[culprit].trace}が残っている`, points: culprit });
-  if (decoyVisit != null) add({ room: crimeRoom, kind: 'item', owner: decoy, text: `${CHARACTERS[decoy].item}が落ちていた`, points: `visit:${decoy}` });
-  add({ room: 'hall', kind: 'clock', text: `大時計が ${fmtMinute(minute)} で止まっている`, minute });
+  add({ room: weaponRoom, kind: 'weapon', owner: culprit, text: `${crime.weapon}が隠されていた。${CHARACTERS[culprit].trace}が残っている`, points: culprit, time: Math.min(crimeTime + 1, nT - 1) });
+  if (decoyVisit != null) add({ room: crimeRoom, kind: 'item', owner: decoy, text: `${CHARACTERS[decoy].item}が落ちていた`, points: `visit:${decoy}`, time: decoyVisit });
+  add({ room: 'hall', kind: 'clock', text: `大時計が ${fmtMinute(minute)} で止まっている`, minute, time: crimeTime });
   for (const c of Object.keys(secrets)) {
     const s = secrets[c];
     if (s.partner && c > s.partner) continue;
     const def = SECRETS.find((x) => x.id === s.id);
     add({ room: s.room, kind: 'secret', owner: c, partner: s.partner, secret: s.id,
-          text: def.clue.replace('{trace}', CHARACTERS[c].trace), points: `secret:${c}` });
+          text: def.clue.replace('{trace}', CHARACTERS[c].trace), points: `secret:${c}`, time: s.time });
   }
   // 足跡（廊下を除く）
   for (const r of ROOM_IDS.filter((r) => r !== 'hall')) {
@@ -189,7 +189,7 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds }) {
     const visitors = cast.filter((c) => paths[c].includes(r));
     if (visitors.length && rng.next() < 0.5) {
       const who = rng.pick(visitors);
-      add({ room: r, kind: 'smell', owner: who, text: `${CHARACTERS[who].trace}がかすかに残っている`, points: `visit:${who}` });
+      add({ room: r, kind: 'smell', owner: who, text: `${CHARACTERS[who].trace}がかすかに残っている`, points: `visit:${who}`, time: paths[who].indexOf(r) });
     }
   }
   // 外部犯ではない証拠（固定）
@@ -284,18 +284,18 @@ function applyTrick(c, rng) {
     const clock = c.clues.find((x) => x.kind === 'clock');
     const shift = c.crime.time === 1 ? 15 : -15;
     clock.minute = c.crime.minute + shift; clock.text = `大時計が ${fmtMinute(clock.minute)} で止まっている`; clock.tampered = true;
-    c.clues.push({ id: `c${c.clues.length + 1}`, room: 'hall', kind: 'flaw', trick: id, text: t.flaw });
+    c.clues.push({ id: `c${c.clues.length + 1}`, room: 'hall', kind: 'flaw', trick: id, text: t.flaw, time: c.nT - 1 });
   } else if (id === 'swap') {
     const item = c.clues.find((x) => x.kind === 'item' && x.owner === c.culprit);
     const victim = c.decoy !== c.culprit ? c.decoy : c.cast.find((x) => x !== c.culprit);
     item.owner = victim; item.points = victim; item.tampered = true;
     item.text = `${CHARACTERS[victim].item}が落ちていた`;
-    c.clues.push({ id: `c${c.clues.length + 1}`, room: c.crime.room, kind: 'flaw', trick: id, text: `${CHARACTERS[victim].item}だけが乾いている。ほかの物は窓からの吹き込みで湿っている` });
+    c.clues.push({ id: `c${c.clues.length + 1}`, room: c.crime.room, kind: 'flaw', trick: id, text: `${CHARACTERS[victim].item}だけが乾いている。ほかの物は窓からの吹き込みで湿っている`, time: c.nT - 1 });
     t.framed = victim;
   } else if (id === 'wipe') {
     const fp = c.clues.find((x) => x.kind === 'footprints' && x.room === c.crime.room);
     fp.count = Math.max(0, fp.count - 1); fp.range = fp.range.map((v) => Math.max(0, v - 1)); fp.text = footText(fp); fp.tampered = true;
-    c.clues.push({ id: `c${c.clues.length + 1}`, room: c.crime.room, kind: 'flaw', trick: id, text: t.flaw });
+    c.clues.push({ id: `c${c.clues.length + 1}`, room: c.crime.room, kind: 'flaw', trick: id, text: t.flaw, time: c.nT - 1 });
   } else if (id === 'move') {
     const w = c.clues.find((x) => x.kind === 'weapon');
     const never = ROOM_IDS.filter((r) => r !== 'hall' && r !== c.crime.room && !c.paths[c.culprit].includes(r));
@@ -423,14 +423,19 @@ export function verify(c) {
   if (conflicts.length < minConf) reasons.push(`矛盾が少ない（${conflicts.length}）`);
   if (culpritConf > 1) reasons.push(`犯人の矛盾が多すぎる（${culpritConf}）`);
 
+  // 5. 時刻ごとの捜査：1周目（21:15）までの手がかりだけで、犯人を指す筋が2本以上そろわない
+  const early = c.clues.filter((cl) => cl.time != null && cl.time <= 1 && !cl.tampered &&
+    ((cl.kind === 'item' && cl.points === c.culprit) || cl.kind === 'weapon')).length;
+  if (c.nT > 3 && early >= 2) reasons.push('1周目で決め手がそろう');
   return { ok: reasons.length === 0, reasons, lines, conflicts: conflicts.length, culpritConflicts: culpritConf, suspects: [...sus] };
 }
 
 // ---------- 捜査（ゲーム中に使う） ----------
-export function searchRoom(c, room, { afterBlackout = false } = {}) {
+export function searchRoom(c, room, { afterBlackout = false, upto = 99 } = {}) {
   // 部屋を調べたときに見つかるもの。足跡・落とし物・匂い・凶器・秘密の手がかり・綻び
   // 停電で現れる手がかりは、停電のあとでなければ見つからない
-  return c.clues.filter((cl) => cl.room === room && (afterBlackout || !cl.held))
+  // 時刻ごとの捜査：その時刻までに残った手がかりだけ（足跡と外への扉は夜全体のもの）
+  return c.clues.filter((cl) => cl.room === room && (afterBlackout || !cl.held) && (cl.time == null || cl.time <= upto))
     .map((cl) => ({ id: cl.id, kind: cl.kind, text: cl.text }));
 }
 
@@ -444,7 +449,7 @@ export function conceal(c, clueId, toRoom) {
   if (!ROOMS[toRoom] || toRoom === cl.room) return { ok: false, reason: '移す先の部屋が正しくない' };
   const from = cl.room;
   cl.room = toRoom; cl.moved = from;
-  c.clues.push({ id: `c${c.clues.length + 1}`, room: from, kind: 'drag', text: '床に、何かを引きずって動かした跡がある' });
+  c.clues.push({ id: `c${c.clues.length + 1}`, room: from, kind: 'drag', text: '床に、何かを引きずって動かした跡がある', time: null });
   c.concealed = { clue: clueId, from, to: toRoom };
   if (c.blackout && c.blackout.clue === clueId) c.blackout.room = toRoom;
   return { ok: true, from, to: toRoom };
@@ -518,23 +523,19 @@ export function inquire(c, person, time) {
 // votes: {voter: suspect}、published: 公開された手がかりの id、objections: [{by, target, time}]（異議あり。点は付けず当否だけ返す）
 // 無実の人：犯人が逮捕されれば勝ち。犯人・共犯：逃げ切れば勝ち（同数の票は逮捕なし）
 // 秘密の判子：自分の秘密の手がかりが最後まで公開されなければ「秘密を守った」、公開されたら「醜聞」
-export function judgeGame(c, votes, { published = [], objections = [], T = c.testimony } = {}) {
+export function judgeGame(c, votes, { exposed = [], objections = [], T = c.testimony } = {}) {
   const tally = {};
   Object.values(votes).forEach((s) => { tally[s] = (tally[s] || 0) + 1; });
   const max = Math.max(0, ...Object.values(tally));
   const top = Object.keys(tally).filter((k) => tally[k] === max);
   const arrested = top.length === 1 ? top[0] : null;
   const solved = arrested === c.culprit;
-  const pub = new Set(published);
   const result = {};
   for (const p of c.cast) {
     const side = p === c.culprit ? 'culprit' : p === c.accomplice ? 'accomplice' : 'innocent';
     const win = side === 'innocent' ? solved : !solved;
     let secret = null;
-    if (c.secrets[p]) {
-      const cl = c.clues.find((x) => x.kind === 'secret' && (x.owner === p || x.partner === p));
-      secret = cl && pub.has(cl.id) ? 'exposed' : 'kept';
-    }
+    if (c.secrets[p]) secret = exposed.includes(p) ? 'exposed' : 'kept';
     result[p] = { side, win, secret };
   }
   const used = new Set(), objected = [];
@@ -543,6 +544,33 @@ export function judgeGame(c, votes, { published = [], objections = [], T = c.tes
     objected.push({ ...o, hit: isLie(c, T, o.target, o.time) });
   }
   return { tally, arrested, solved, result, objected };
+}
+
+// ---------- 突き付け ----------
+// 秘密の痕跡・人・時刻を選んで突き付ける。痕跡がその人（または相手）の秘密のもので、時刻が秘密の時刻で、
+// その時刻の証言が嘘なら、秘密が暴かれる（二人の秘密なら二人とも）
+export function confront(c, T, { clueId, person, time }) {
+  const cl = c.clues.find((x) => x.id === clueId);
+  const sec = c.secrets[person];
+  const hit = !!(cl && cl.kind === 'secret' && sec && (cl.owner === person || cl.partner === person) &&
+    sec.time === time && isLie(c, T, person, time));
+  const who = hit ? [person, ...(sec.partner ? [sec.partner] : [])] : [];
+  return { hit, who, secret: hit ? sec.id : null };
+}
+
+// ---------- 尋問 ----------
+// 問いは二通り：「{time}に{room}にいたか」「{time}に{who}を見たか」。答えの本当の正解を返す（答えるのは本人）
+export function truthOf(c, q) {
+  if (q.kind === 'room') return c.paths[q.person][q.time] === q.room;
+  if (q.kind === 'saw') return c.records[q.person][q.time].saw.includes(q.who);
+  return false;
+}
+// 証言どおりなら「はい」になる答え（CPU は自分の証言に合わせて答える）
+export function claimOf(T, q) {
+  const x = T[q.person][q.time];
+  if (q.kind === 'room') return x.room === q.room;
+  if (q.kind === 'saw') return x.saw.includes(q.who);
+  return false;
 }
 
 // ---------- スマホの「本当の記録」に出す情報 ----------

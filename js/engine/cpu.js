@@ -35,7 +35,8 @@ export function chooseAction(c, mind, rng) {
     const r = rng.pick(ROOM_IDS.filter((x) => x !== 'hall' && x !== c.crime.room));
     return { kind: 'search', room: r };
   }
-  if (!mind.inquired && rng.next() < 0.25 + 0.15 * doubt) {
+  const now = c.upto ?? 99;   // 時刻ごとの捜査：照会できるのは今より前の時刻だけ
+  if (!mind.inquired && now > c.crime.time && rng.next() < 0.25 + 0.15 * doubt) {
     mind.inquired = true;
     return { kind: 'inquire', person: top(mind), time: c.crime.time };
   }
@@ -46,7 +47,7 @@ export function chooseAction(c, mind, rng) {
 // 行動の結果を受け取り、公開するか決める
 export function resolveAction(c, mind, action, rng) {
   let findings = [];
-  if (action.kind === 'search') findings = searchRoom(c, action.room, { afterBlackout: !!c.blackoutDone });
+  if (action.kind === 'search') findings = searchRoom(c, action.room, { afterBlackout: !!c.blackoutDone, upto: c.upto ?? 99 });
   if (action.kind === 'inquire') {
     const r = inquire(c, action.person, action.time);
     const claimed = c.testimony[action.person][action.time].room;
@@ -103,8 +104,10 @@ export function simulate(c, seed = 1) {
   const minds = Object.fromEntries(c.cast.map((p) => [p, createMind(c, p)]));
   Object.values(minds).forEach((m) => afterTestimony(c, m));
   cpuConceal(c, rng);
-  for (let round = 0; round < 2; round++) {
-    c.blackoutDone = round === 1; // 1巡目と2巡目のあいだに停電
+  const cycles = c.nT - 1;
+  for (let round = 0; round < cycles; round++) {
+    c.upto = round + 1;
+    c.blackoutDone = round >= (cycles >= 3 ? 2 : 1); // 2周目のあと（やさしいは1周目のあと）に出来事
     const pub = [];
     for (const p of c.cast) {
       const a = chooseAction(c, minds[p], rng);

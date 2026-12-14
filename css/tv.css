@@ -41,7 +41,8 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 #stage .sheet h2.mt { margin-top: 18px; }
 #stage .sheet.side { left: 1220px; top: 56px; width: 652px; max-height: 880px; overflow: hidden; transform: rotate(.6deg); }
 #stage .sheet.left { left: 56px; top: 170px; width: 1080px; }
-#stage .sheet.result { left: 56px; top: 160px; width: 1808px; padding-top: 20px; }
+#stage .sheet.result { left: 56px; top: 150px; width: 1808px; padding: 14px 36px 10px; }
+#stage .sheet.result.n7 .t.resT th, #stage .sheet.result.n7 .t.resT td, #stage .sheet.result.n8 .t.resT th, #stage .sheet.result.n8 .t.resT td { height: 66px; }
 #stage .foot { margin: 0; font-size: 22px; color: var(--ink2); }
 
 /* 行動表 */
@@ -231,12 +232,128 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 #stage .will .epi { margin: 6px 0 0; font-weight: 800; font-size: 34px; letter-spacing: .1em; }
 
 /* 結果 */
-#stage .t.resT th, #stage .t.resT td { height: 76px; font-size: 28px; }
+#stage .t.resT th, #stage .t.resT td { height: 84px; font-size: 26px; }
 #stage .t.resT tbody th .who { display: flex; align-items: center; gap: 12px; }
-#stage .t.resT img { width: 48px; height: 64px; object-fit: cover; }
+#stage .t.resT img { width: 42px; height: 56px; object-fit: cover; }
 #stage .t.resT .wl { font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 34px; }
 #stage .t.resT tr.win .wl { text-decoration: underline; text-underline-offset: 8px; }
 #stage .st { display: inline-block; border: 3px solid var(--ink); padding: 2px 12px; font-family: 'Shippori Mincho B1', serif; font-weight: 800; letter-spacing: .14em; transform: rotate(-4deg); }
 #stage .st.exp { border-style: double; border-width: 5px; }
 #stage .wins { color: var(--ink2); }
 
+
+/* 改行：日本語を文節で折り返し、行末に一文字だけ残らないようにする */
+#stage { word-break: auto-phrase; line-break: strict; }
+#stage p, #stage li, #stage q { text-wrap: pretty; }
+#stage .tcy { text-combine-upright: all; }
+
+/* 遊び方 */
+#stage .rules { position: absolute; left: 56px; top: 160px; width: 1100px; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 16px; }
+#stage .rules li { display: flex; gap: 28px; align-items: flex-start; border-top: 1px solid rgba(236,240,244,.35); padding-top: 14px; }
+#stage .rules .no { font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 56px; line-height: 1; width: 60px; flex-shrink: 0; }
+#stage .rules b { font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 32px; letter-spacing: .12em; }
+#stage .rules p { margin: 4px 0 0; font-size: 26px; line-height: 1.6; }
+#stage .rulesheet p { margin: 0; font-size: 24px; line-height: 1.7; }
+#stage .rulesheet .pair { display: flex; align-items: center; gap: 22px; }
+#stage .rulesheet .st { flex-shrink: 0; }
+
+/* 秘密の行方 */
+#stage .secrets { position: absolute; left: 56px; top: 160px; width: 1808px; height: 790px; margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 14px 40px; overflow: hidden; }
+#stage .secrets li { display: flex; gap: 18px; border-top: 1px solid rgba(236,240,244,.35); padding-top: 14px; }
+#stage .secrets img { width: 84px; height: 112px; object-fit: cover; border: 3px solid var(--paper); flex-shrink: 0; }
+#stage .secrets b { display: flex; align-items: center; gap: 14px; font-size: 28px; }
+#stage .secrets b .mk { color: var(--line); }
+#stage .secrets b small { font-size: 22px; font-weight: 400; opacity: .8; }
+#stage .secrets .st { border-color: var(--line); font-size: 22px; }
+#stage .secrets p { margin: 8px 0 0; font-family: 'Shippori Mincho B1', serif; font-size: 24px; line-height: 1.6; }
+#stage .t.resT .sn { font-size: 18px; color: var(--ink2); margin-left: 14px; }
+#stage .t.resT .st { font-size: 20px; padding: 0 10px; }
+#stage .t.resT td:nth-child(4) { text-align: left; }
+#stage .will h1 .sub { display: block; font-size: 26px; font-weight: 600; opacity: .85; margin-top: 6px; }
+
+/* ===== 2回目の実装 ===== */
+#stage #pdlg:empty { display: none; }
+#stage .dlg.narr.low { top: 852px; min-height: 96px; padding: 14px 28px; }
+#stage .dlg.narr.low p { font-size: 28px; }
+#stage .clock .hand { transform: rotate(var(--from)); animation: hand 1.4s 1s forwards ease-in-out; }
+@keyframes hand { to { transform: rotate(var(--to)); } }
+#stage .clockL { width: 720px; }
+#stage .clockL .house { font-family: 'Shippori Mincho B1', serif; font-weight: 600; font-size: 30px; line-height: 1.8; opacity: 0; animation: appear .8s 2.8s forwards; border-top: 1px solid rgba(236,240,244,.35); padding-top: 20px; }
+#stage .mini-st { margin-left: 8px; font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 16px; border: 2px solid var(--ink); padding: 0 4px; letter-spacing: .1em; }
+#stage .trace { margin-left: 10px; font-size: 16px; border: 1.5px solid currentColor; padding: 0 6px; letter-spacing: .08em; white-space: nowrap; }
+#stage .fr .trace { border-color: var(--line); }
+
+/* 追及 */
+#stage .points { position: absolute; left: 56px; top: 170px; width: 1100px; display: flex; flex-direction: column; gap: 18px; }
+#stage .points h2 { margin: 0; font-weight: 800; font-size: 32px; letter-spacing: .2em; }
+#stage .points ol { margin: 0; padding: 0 0 0 1.4em; display: flex; flex-direction: column; gap: 14px; }
+#stage .points li { font-family: 'Shippori Mincho B1', serif; font-weight: 600; font-size: 32px; line-height: 1.6; }
+#stage .points li.none { list-style: none; margin-left: -1.4em; opacity: .7; }
+#stage .points .how { margin: 6px 0 0; font-size: 22px; line-height: 1.7; opacity: .8; }
+#stage .dlg.cpu { top: 700px; height: auto; min-height: 200px; }
+
+/* 突き付けの見せ場 */
+#stage .cf { position: absolute; inset: 0; background: #0c0b0a; color: var(--paper); font-family: 'Shippori Mincho B1', serif; }
+#stage .cf > div { transition: opacity .7s, transform .7s; }
+#stage .cf-by { position: absolute; left: 56px; top: 56px; display: flex; gap: 22px; align-items: flex-start; }
+#stage .cf-by img { width: 120px; height: 160px; object-fit: cover; border: 3px solid var(--paper); }
+#stage .cf-by small { font-family: 'BIZ UDPGothic', sans-serif; font-size: 22px; letter-spacing: .3em; opacity: .7; }
+#stage .cf-by b { display: block; font-weight: 800; font-size: 34px; letter-spacing: .1em; margin-top: 6px; }
+#stage .cf-by b span { font-family: 'BIZ UDPGothic', sans-serif; font-weight: 400; font-size: 22px; margin-left: 12px; opacity: .75; }
+#stage .cf-by .mk { color: var(--paper); }
+#stage .cf-by p { margin: 10px 0 0; font-weight: 800; font-size: 56px; letter-spacing: .14em; }
+#stage .cf-trace { position: absolute; left: 56px; top: 290px; width: 760px; background: var(--paper); color: var(--ink); padding: 26px 32px; transform: translateY(16px) rotate(-1deg); opacity: 0; }
+#stage .cf-trace small { font-family: 'BIZ UDPGothic', sans-serif; font-size: 22px; letter-spacing: .2em; color: var(--ink2); }
+#stage .cf-trace p { margin: 10px 0 0; font-weight: 800; font-size: 34px; line-height: 1.6; }
+#stage .cf-target { position: absolute; left: 1300px; top: 56px; width: 520px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+#stage .cf-target img { width: 420px; height: 560px; object-fit: cover; border: 6px solid var(--paper); }
+#stage .cf-target b { font-weight: 800; font-size: 40px; letter-spacing: .12em; }
+#stage .cf-target .mk { color: var(--paper); }
+#stage .cf-target small { font-family: 'BIZ UDPGothic', sans-serif; font-size: 24px; opacity: .75; }
+#stage .cf-line { position: absolute; left: 56px; top: 560px; width: 1160px; opacity: 0; border-top: 1px solid rgba(236,231,220,.35); padding-top: 20px; }
+#stage .cf-line small { font-family: 'BIZ UDPGothic', sans-serif; font-size: 22px; letter-spacing: .3em; opacity: .7; }
+#stage .cf-line p { margin: 10px 0 0; font-weight: 600; font-size: 38px; line-height: 1.7; letter-spacing: .04em; }
+#stage .cf-stamp { position: absolute; left: 1290px; top: 230px; width: 540px; display: flex; flex-direction: column; align-items: center; gap: 10px; opacity: 0; transform: scale(2.4) rotate(-14deg); z-index: 3; }
+#stage .cf-stamp span { display: block; border: 12px solid var(--paper); padding: 6px 30px; font-weight: 800; font-size: 150px; letter-spacing: .1em; line-height: 1.1; background: rgba(12,11,10,.55); }
+#stage .cf-stamp small { font-size: 34px; font-weight: 800; letter-spacing: .12em; background: #0c0b0a; padding: 4px 14px; }
+#stage .cf-stamp.show { opacity: 1; transform: scale(1) rotate(-14deg); transition: opacity .12s, transform .22s cubic-bezier(.2,.9,.3,1.2); }
+#stage .cf-expose { position: absolute; left: 0; right: 0; top: 520px; bottom: 0; background: rgba(12,11,10,.94); padding: 40px 56px; display: flex; flex-direction: column; gap: 26px; opacity: 0; }
+#stage .exl { display: flex; gap: 28px; align-items: flex-start; opacity: 0; transition: opacity .8s; }
+#stage .exl.show { opacity: 1; }
+#stage .exl img { width: 132px; height: 176px; object-fit: cover; border: 4px solid var(--paper); flex-shrink: 0; }
+#stage .exl b { font-weight: 800; font-size: 32px; letter-spacing: .1em; }
+#stage .exl b small { font-family: 'BIZ UDPGothic', sans-serif; font-weight: 400; font-size: 22px; margin-left: 12px; opacity: .75; }
+#stage .exl .mk { color: var(--paper); }
+#stage .exl p { margin: 10px 0 0; font-weight: 600; font-size: 36px; line-height: 1.7; letter-spacing: .04em; max-width: 1500px; }
+#stage .cf-expose:has(.exl + .exl) .exl img { width: 96px; height: 128px; }
+#stage .cf-expose:has(.exl + .exl) .exl p { font-size: 30px; }
+#stage .cf-reject { position: absolute; left: 56px; top: 820px; width: 1160px; opacity: 0; }
+#stage .cf-reject b { font-weight: 800; font-size: 48px; letter-spacing: .14em; }
+#stage .cf-reject p { margin: 10px 0 0; font-family: 'BIZ UDPGothic', sans-serif; font-size: 26px; opacity: .8; }
+#stage .cf .show { opacity: 1; transform: none; }
+
+/* 尋問の対面 */
+#stage .iface { position: absolute; top: 200px; width: 330px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#stage .iface span { font-size: 24px; letter-spacing: .3em; opacity: .7; }
+#stage .iface img { width: 300px; height: 400px; object-fit: cover; border: 6px solid var(--paper); }
+#stage .iface b { font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 32px; letter-spacing: .1em; }
+#stage .iface .mk { color: var(--line); }
+#stage .iface small { font-size: 24px; opacity: .75; }
+#stage .iq { position: absolute; left: 520px; top: 236px; width: 880px; display: flex; flex-direction: column; align-items: center; gap: 36px; }
+#stage .qbox { width: 880px; border: 1.5px solid var(--line); outline: 1px solid var(--line); outline-offset: 5px; background: var(--navy2); padding: 32px 44px; display: flex; flex-direction: column; gap: 14px; }
+#stage .qbox span, #stage .ans > span { font-size: 24px; letter-spacing: .3em; opacity: .7; }
+#stage .qbox p { margin: 0; font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 44px; line-height: 1.6; letter-spacing: .06em; min-height: 70px; }
+#stage .ans { display: flex; align-items: center; gap: 36px; }
+#stage .istamp { width: 280px; height: 280px; border: 6px solid var(--paper); border-radius: 50%; display: flex; align-items: center; justify-content: center; transform: rotate(-8deg) scale(1.8); opacity: 0; }
+#stage .istamp.show { opacity: 1; transform: rotate(-8deg) scale(1); transition: opacity .12s, transform .22s cubic-bezier(.2,.9,.3,1.2); }
+#stage .istamp span { font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 68px; letter-spacing: .04em; white-space: nowrap; opacity: 1; }
+#stage .ansline { margin: 0; font-family: 'Shippori Mincho B1', serif; font-size: 30px; min-height: 48px; }
+
+/* 遺言書（短く） */
+#stage .will .culw { border-left: 6px solid var(--paper); padding: 6px 0 6px 22px; }
+#stage .will .culw b { font-size: 30px; font-weight: 800; letter-spacing: .1em; } #stage .will .culw .mk { color: var(--paper); }
+#stage .will .culw p { margin: 8px 0 0; font-size: 32px; line-height: 1.6; font-weight: 600; }
+#stage .will .restw { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+#stage .will .restw li { display: grid; grid-template-columns: 100px 1fr; gap: 12px; font-size: 18px; line-height: 1.5; opacity: .85; }
+#stage .will .restw .mk { color: var(--paper); }
+#stage [hidden] { display: none !important; }
