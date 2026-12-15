@@ -10,7 +10,7 @@ import { generateCase, findConflicts, searchRoom, inquire, judgeGame, hindsight,
   confront, claimOf, conceal, showSheet } from './engine/engine.js';
 import { createMind, afterTestimony, chooseAction, resolveAction, readFinding, chooseVote } from './engine/cpu.js';
 import { isLie } from './engine/engine.js';
-import { TIMES, SECRETS, CHARACTERS } from './engine/data.js';
+import { DIFFICULTY, TIMES, SECRETS, CHARACTERS } from './engine/data.js';
 import { NARRATION, LINES, ROLE_TEXT, TIES, WILL_RUMOR, SECRET_STORY, SECRET_REVEALS, WILL, HOUSE_LINES, POINTS, ASK,
   CONFRONT, EXPOSE_LINES, QUESTION, DISCOVER, INTRO, REPORT_INQ, REPORT_NONE, REPORT_MORE, PUBLIC } from './engine/texts.js';
 import { confession, will, gogai, midEvent, testimonyLine, trickInfo, sequel, reasoning } from './engine/story.js';
@@ -45,8 +45,8 @@ let seq = 0;            // 演出の通し番号。画面が変わったら古�
 
 /* ================= 状態 ================= */
 const fresh = (keep = {}) => ({
-  v: 2, gameNo: keep.gameNo || 1, code: keep.code || null, phase: 'lobby', sub: '', diff: keep.diff || 'normal', total: keep.total || 6, tempo: keep.tempo || 'jikkuri',
-  players: keep.players || [], wins: keep.wins || {}, perfect: keep.perfect || {}, online: [],
+  v: 2, gameNo: keep.gameNo || 1, code: keep.code || null, phase: 'lobby', sub: '', diff: keep.diff === 'hard' ? 'hard' : 'normal', total: keep.total || 6, tempo: keep.tempo || 'jikkuri',
+  players: keep.players || [], wins: keep.wins || {}, perfect: keep.perfect || {}, tipsSeen: keep.tipsSeen || {}, online: [],
   c: null, seat: {}, who: {}, base: [], T: {}, said: {}, cur: 0, turn: 0, tStart: 0, got: {}, house: {},
   acts: {}, published: [], seen: {}, inquired: {}, concealed: false, searches: [],
   exposed: [], exposedAt: {}, usedConf: {}, usedAsk: {}, conf: null, ask: null, paused: 0, points: [], cpuLine: null,
@@ -156,10 +156,10 @@ function onAct(a) {
     const hs = S.c.cast.filter((x) => !isCpu(x));
     if (hs.every((x) => S.ready[x])) next();
   }
-  if (a.k === 'trick' && ch === S.c.culprit && !S.trickChosen) chooseTrick(a.key);
+  if (a.k === 'trick' && ch === S.c.culprit && !S.trickChosen && DIF().chooseTrick) chooseTrick(a.key);
   if (a.k === 'introDone' && S.phase === 'meet' && S.introNow === ch) { S.introAck = ch; }
   // 隠蔽工作の予約（証言から赤丸のあいだ）。捜査が始まる瞬間、誰かが調べるより先に行う
-  if (a.k === 'concealPlan' && ch === S.c.culprit && !S.concealed && ['testimony', 'check'].includes(S.phase)) {
+  if (a.k === 'concealPlan' && DIF().conceal && ch === S.c.culprit && !S.concealed && ['testimony', 'check'].includes(S.phase)) {
     if (!a.clueId) { S.concealPlan = null; save(); pushAll(); return; }
     const cl = clueOf(a.clueId);
     if (cl && cl.owner === ch && ['item', 'weapon'].includes(cl.kind) && (cl.time ?? 0) <= S.cur && PLAN_BOX[a.room] && a.room !== cl.room) {
@@ -188,6 +188,7 @@ function sanitizeRow(ch, r) {
 function hostCmd(cmd, a = {}) {
   if (cmd === 'set' && S.phase === 'lobby') {
     if (a.diff && DIFF_NAME[a.diff]) S.diff = a.diff;
+    if (S.diff === 'easy') S.diff = 'normal';
     if (a.tempo && TEMPO[a.tempo]) S.tempo = a.tempo;
     if (a.total) S.total = Math.min(8, Math.max(5, Math.max(humans().length, +a.total)));
     save(); redraw(); pushAll(); return;
@@ -195,7 +196,7 @@ function hostCmd(cmd, a = {}) {
   if (cmd === 'start' && S.phase === 'lobby') { startGame(); return; }
   if (cmd === 'extend' && S.deadline) { S.deadline += 30000; save(); pushAll(); return; }
   if (cmd === 'again' && S.phase === 'result') {
-    S = fresh({ code: S.code, players: S.players.filter((p) => !p.cpu), wins: S.wins, perfect: S.perfect, diff: S.diff, total: S.total, tempo: S.tempo, gameNo: (S.gameNo || 1) + 1 });
+    S = fresh({ code: S.code, players: S.players.filter((p) => !p.cpu), wins: S.wins, perfect: S.perfect, tipsSeen: S.tipsSeen, diff: S.diff, total: S.total, tempo: S.tempo, gameNo: (S.gameNo || 1) + 1 });
     go('lobby'); return;
   }
   if (cmd === 'skip' && ((S.phase === 'tsuikyu' && !S.sub) || ['discuss', 'runoff', 'vote'].includes(S.phase))) return;
@@ -203,10 +204,27 @@ function hostCmd(cmd, a = {}) {
 }
 
 /* ================= 進行 ================= */
+const TIPS = {
+  check: ['赤丸', '同じ時刻の証言どうしが、食い違っているところ。誰かが嘘をついている。ただし、犯人とは限らない。'],
+  investigate: ['捜査', '部屋を一つ選んで調べる。一度に見つかるのは2つまで。見つけた物は、公開しても伏せてもよい。一度だけ、誰かが前の時刻に誰と一緒だったかを照会できる（結果は自分だけ）。'],
+  findings: ['報告', '何も公開しなかった人は、「何も見つからなかった」か「見つけたが言えない」のどちらかを名乗る。はったりかもしれない。'],
+  tsuikyu: ['追及と突き付け', '論点について話す。秘密の痕跡には持ち主の名前が出る。その人が痕跡の時刻に嘘をついていれば、スマホの「突き付ける」で秘密を暴ける。外すと自分の秘密の時刻が出る。一人一回。'],
+  discuss: ['最後の話し合い', 'このあと、犯人だと思う一人に投票する。最多票の一人が逮捕される。'],
+  runoff: ['決選投票', '票が並んだ人の弁明を聞き、その中から一人を選び直す。もう一度並べば、逮捕はない。'],
+};
 function go(phase, sub = '') {
   S.phase = phase; S.sub = sub; S.deadline = 0; seq++; S.ready = {};
+  if (TIPS[phase] && !(S.tipsSeen || {})[phase]) {
+    S.tipsSeen = { ...(S.tipsSeen || {}), [phase]: true }; S.tip = { phase, until: Date.now() + 18000 };
+    setTimeout(() => { const el = stage.querySelector('.tipcard'); if (el) el.classList.add('gone'); }, 18000);
+  }
   save(); render(); pushAll();
 }
+const tipCard = () => {
+  const t = S.tip; if (!t || t.phase !== S.phase || Date.now() > t.until) return '';
+  const [h, b] = TIPS[t.phase];
+  return `<aside class="tipcard"><small>はじめての場面</small><b>${esc(h)}</b><p>${esc(b)}</p></aside>`;
+};
 
 function next() {
   const p = S.phase;
@@ -335,6 +353,8 @@ function solvePractice() {
   S.T[pl.person][0] = { room: r.room, saw: r.saw.slice() }; S.practiceSolved = true; save();
 }
 /* ---------- 時刻の一周 ---------- */
+// 今の難しさの設定（標準・上級）
+const DIF = () => DIFFICULTY[S.diff] || DIFFICULTY.normal;
 // 犯人の工作：顔合わせから練習のあいだに選ぶ。選ばなければ最初の候補（21:15 の証言の前に締め切る）
 const TRICK_OPEN = ['meet', 'rules', 'discover', 'gogai', 'practice'];
 function chooseTrick(key) {
@@ -450,7 +470,7 @@ function doAction(ch, a, cpu = false) {
     const r = inquire(S.c, a.person, t);
     Object.assign(act, { kind: 'inquire', person: a.person, time: t, saw: r.saw });
     S.inquired[ch] = true;
-  } else if (a.kind === 'conceal' && ch === S.c.culprit && !S.concealed) {
+  } else if (a.kind === 'conceal' && DIF().conceal && ch === S.c.culprit && !S.concealed) {
     const cl = clueOf(a.clueId);
     const ok = cl && cl.owner === ch && ['item', 'weapon'].includes(cl.kind) && PLAN_BOX[a.room] && a.room !== cl.room && conceal(S.c, cl.id, a.room).ok;
     if (ok) { S.concealed = true; Object.assign(act, { kind: 'conceal', room: S.c.concealed.from, to: a.room, item: cl.text }); }
@@ -570,7 +590,7 @@ function makePoints(t) {
 function startTsuikyu() {
   S.points = makePoints(S.cur); S.cpuLine = null;
   go('tsuikyu');
-  S.deadline = Date.now() + (S.diff === 'easy' ? Math.min(120000, D().tsui) : D().tsui); save(); pushAll();
+  S.deadline = Date.now() + D().tsui; save(); pushAll();
   cpuChatter(seq);
 }
 // CPU が役の口調で問いかけ、話のきっかけを作る。ときどき CPU も突き付ける
@@ -729,6 +749,20 @@ async function finishAsk() {
   if (my === seq) resumeTsuikyu();
 }
 
+/* ---------- 推理ボード：この事件で解くべき問い（答えは出さない。標準では手がかりが公開されたら印） ---------- */
+function board() {
+  const c = S.c, pub = new Set(S.published.map((x) => x.id));
+  const scene = c.clues.filter((x) => x.kind === 'item' && x.room === c.crime.room).map((x) => x.id);
+  const decoyTr = c.clues.filter((x) => x.kind === 'secret' && (c.decoys || [c.decoy]).some((d) => x.owner === d || x.partner === d)).map((x) => x.id);
+  const w = c.clues.filter((x) => x.kind === 'weapon').map((x) => x.id);
+  const qs = [
+    ['現場の落とし物は、誰が、いつ落とした物か', scene],
+    ['犯行の時刻に、居場所を偽っているのは誰か', decoyTr],
+    ['凶器が隠された時刻に、その部屋にいたのは誰か', w],
+  ];
+  const mk = (ids) => DIF().assist && ids.some((id) => pub.has(id)) ? '<em>手がかりあり</em>' : '';
+  return `<ol class="board">${qs.map(([q, ids]) => `<li>${esc(q)}${mk(ids)}</li>`).join('')}</ol>`;
+}
 /* ---------- 最後の話し合い・評決 ---------- */
 // 「話し合いを終えてよい」と押した人の数（人の席だけ）
 function readyHint() {
@@ -736,8 +770,23 @@ function readyHint() {
   const n = hs.filter((x) => S.ready?.[x]).length;
   return n ? `<span class="hint">終えてよい　${n}／${hs.length}人</span>` : '';
 }
-function startDiscuss() { go('discuss'); S.deadline = Date.now() + D().discuss; save(); pushAll(); }
+function startDiscuss() {
+  S.hint = null;
+  go('discuss'); S.deadline = Date.now() + D().discuss;
+  // 探偵の勘（標準だけ）：話し合いが始まって 90 秒（短い設定では半分）で一度だけ
+  if (DIF().assist) S.hintAt = Date.now() + Math.min(90000, D().discuss / 2);
+  save(); pushAll();
+}
 
+function hintText() {
+  const c = S.c, R = (r) => ROOM(r), pub = new Set(S.published.map((x) => x.id));
+  const w = c.clues.find((x) => x.kind === 'weapon');
+  if (w && !pub.has(w.id)) return `凶器の${c.crime.weaponShort}は、${R(w.room)}に ${TIMES[w.time]} ごろ隠されていた。その時刻の証言を、見直してみることだ。`;
+  const d = (c.decoys || [c.decoy]).find((x) => c.clues.some((y) => y.kind === 'item' && y.owner === x && String(y.points).startsWith('visit:')));
+  const it = d && c.clues.find((y) => y.kind === 'item' && y.owner === d && String(y.points).startsWith('visit:'));
+  if (it) return `現場にあった${SHORT(d)}の落とし物は、${TIMES[it.time]} に立ち寄ったときのものらしい。では、もう一つは？`;
+  return `犯行の時刻に「一人だった」と言う者を、もう一度確かめることだ。`;
+}
 function startVote() {
   S.votes = {};
   go('vote');
@@ -808,7 +857,8 @@ async function runTruth(my) {
   if (ti && te && my === seq) { await wait(900); await sound.say(te, `工作──${ti.truth}`, '語り'); }
 }
 const keptSecrets = () => S.c.cast.filter((ch) => S.c.secrets[ch] && !S.exposed.includes(ch));
-const stampOf = (ch) => { const k = S.judge?.result?.[ch]?.secret; return k === 'kept' ? '<span class="st keep">秘密を守った</span>' : k === 'exposed' ? '<span class="st exp">醜聞</span>' : k === 'told' ? '<span class="st told">打ち明けた</span>' : ''; };
+// 判子は二種：守った／崩れた（崩れた理由は小さく添える）
+const stampOf = (ch) => { const k = S.judge?.result?.[ch]?.secret; return k === 'kept' ? '<span class="st keep">秘密を守った</span>' : k === 'exposed' ? '<span class="st exp">秘密が崩れた</span><small class="why">暴かれた</small>' : k === 'told' ? '<span class="st exp">秘密が崩れた</span><small class="why">自分で話した</small>' : ''; };
 function revealText(ch) {
   const sec = S.c.secrets[ch]; if (!sec) return '';
   const R = SECRET_REVEALS[sec.id] || {};
@@ -862,6 +912,10 @@ function tick() {
     else if (S.phase === 'discuss' || S.phase === 'runoff') startVote();
     else if (S.phase === 'vote') endVote();
   }
+  if (S.phase === 'discuss' && S.hintAt && !S.hint && Date.now() > S.hintAt) {
+    S.hint = hintText(); S.hintAt = 0; save(); shown = ''; render(); pushAll();
+    const el = stage.querySelector('#hintText'); if (el) { sound.se('kami-mekuru', 0.6); sound.say(el, S.hint, '語り'); }
+  }
 }
 
 /* ================= スマホへ送る ================= */
@@ -877,6 +931,7 @@ function pushAll() {
     order: c && S.cur >= 1 ? order() : [],
     votedN: Object.keys(S.votes || {}).length,
     introNow: S.phase === 'meet' ? (S.introNow || null) : null,
+    hint: S.phase === 'discuss' ? (S.hint || null) : null,
     runoff: S.runoff && !S.runoffDone ? S.runoff : [],
     readyN: Object.keys(S.ready || {}).length,
     published: c ? S.published.map((x) => ({ ...publicClue(x.id), by: x.by })) : [],
@@ -954,7 +1009,7 @@ function privFor(uid) {
     trueRow: S.cur >= 1 ? { room: c.records[ch][S.cur].room, saw: c.records[ch][S.cur].saw } : null,
     act: S.phase === 'investigate' || S.phase === 'findings' ? (S.acts[ch] || null) : null,
     canInquire: !S.inquired[ch],
-    canConceal: ch === c.culprit && !S.concealed && ['testimony', 'check'].includes(S.phase),
+    canConceal: DIF().conceal && ch === c.culprit && !S.concealed && ['testimony', 'check'].includes(S.phase),
     concealPlan: ch === c.culprit && S.concealPlan ? { item: thingOf(clueOf(S.concealPlan.clueId).text), to: ROOM(S.concealPlan.room) } : null,
     concealDone: ch === c.culprit && S.concealDone ? { ...S.concealDone, fromName: ROOM(S.concealDone.from), toName: ROOM(S.concealDone.to) } : null,
     ownClues: ch === c.culprit ? c.clues.filter((x) => x.owner === ch && ['item', 'weapon'].includes(x.kind) && (x.time ?? 0) <= S.cur).map((x) => ({ id: x.id, text: x.text, room: x.room })) : [],
@@ -967,11 +1022,22 @@ function privFor(uid) {
     // 人に見せる用（犯人・共犯だけ本物と違う。無実の人はそのまま同じものを見せればよい）
     show: side === 'innocent' ? null : (() => { const sh = showSheet(c, ch, S.T); return { roleText: ROLE_TEXT.shown, sheet: { rows: sh.rows, cautions: sh.cautions }, path: sh.path }; })(),
     trick: side === 'culprit' ? trickInfo(c) : null,
-    trickChoice: side === 'culprit' && !S.trickChosen && TRICK_OPEN.includes(S.phase) && (c.trickOptions || []).length > 1
+    trickChoice: side === 'culprit' && DIF().chooseTrick && !S.trickChosen && TRICK_OPEN.includes(S.phase) && (c.trickOptions || []).length > 1
       ? c.trickOptions.map((o) => ({ key: o.key, ...trickInfo({ ...c, clues: o.clues, trick: o.trick }) })) : null,
     chosenTrick: side === 'culprit' ? (c.trick ? (c.trickOptions || []).find((o) => o.trick.id === c.trick.id && (o.trick.framed || '') === (c.trick.framed || ''))?.key || null : null) : null,
     mySecretTime: sec ? TIMES[sec.time] : null,
     script: PUBLIC[ch]?.script || '',
+    guide: (() => {
+      if (!(DIF().assist && side === 'culprit' && S.phase === 'testimony' && S.sub === 'input' && S.cur === c.crime.time)) return null;
+      const p = c.paths[ch], ct = c.crime.time, out = [];
+      for (const [t, why] of [[ct - 1, '直前にいた部屋'], [ct + 1, '直後に行く部屋']]) {
+        const r = p[t]; if (r && r !== c.crime.room && !out.some((x) => x.room === r)) out.push({ room: r, name: ROOM(r), why });
+      }
+      // 二つに満たなければ、犯行の時刻に誰もいなかった部屋を足す
+      const empty = SEARCH_ROOMS.filter((r) => r !== c.crime.room && r !== 'hall' && !c.cast.some((q) => q !== ch && c.paths[q][ct] === r) && !out.some((x) => x.room === r));
+      if (out.length < 2 && empty.length) out.push({ room: empty[0], name: ROOM(empty[0]), why: '人目のない部屋' });
+      return out;
+    })(),
     practiceNote: c.practiceLie && c.practiceLie.person === ch
       ? `21:00 のあなたの証言は、${SHORT(c.practiceLie.partner)}を見ていないことになっています。理由：${c.practiceLie.reason}。練習の終わりに、テレビがこのことを明かします。` : null,
   };
@@ -997,7 +1063,7 @@ function render() {
   if (key === shown) return;
   shown = key;
   const f = VIEWS[S.phase]; if (!f) return;
-  stage.innerHTML = f();
+  stage.innerHTML = f() + tipCard();
   const after = AFTER[S.phase]; if (after) after();
   tick();
 }
@@ -1020,7 +1086,7 @@ function table(focus, { conflicts = [], speaking = null } = {}) {
     }
     const ex = S.exposed.includes(ch);
     const sk = !ex && S.stakeShown?.[ch] != null ? `<span class="mini-sk">秘 ${TIMES[S.stakeShown[ch]]}</span>` : '';
-    return `<tr class="${speaking === ch ? 'now' : ''}"><th>${mark(ch, 18)} ${esc(SHORT(ch))}<small class="pn">${esc(nameOf(ch))}</small>${ex ? '<span class="mini-st">醜聞</span>' : ''}${sk}</th>${cells.join('')}</tr>`;
+    return `<tr class="${speaking === ch ? 'now' : ''}"><th>${mark(ch, 18)} ${esc(SHORT(ch))}<small class="pn">${esc(nameOf(ch))}</small>${ex ? '<span class="mini-st">暴かれた</span>' : ''}${sk}</th>${cells.join('')}</tr>`;
   }).join('');
   return `<table class="t"><thead><tr><th>人物</th>${TIMES.slice(0, c.nT).map((t, i) => `<th class="${i === focus ? 'fc' : ''}">${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -1097,25 +1163,23 @@ const VIEWS = {
       <div class="dlg meetd n${S.c.cast.length}" id="meetDlg" hidden></div>
       ${phasebar('事件発生', '<span class="hint">誰が何を持っているかは、スマホの「証拠」タブの人物帳でいつでも見られます</span>')}</div>`;
   },
-  // 遊び方：核の動作（証言の食い違いから嘘を見抜く）を先に、ほかは短く
+  // 遊び方：核の一行と三つの手順だけ。細かい仕組みは、その場面が初めて来たときに説明札で教える
   rules() {
     const steps = [
-      ['証言', '時計が進むたびに、全員がスマホで同時に「どこにいて、誰を見たか」を書く。テレビが順に読み上げ、行動表に並ぶ。嘘をついてもよい'],
-      ['捜査', '部屋を一つ調べる（一度に見つかるのは2つまで）。見つけた物は、公開しても伏せてもよい。一度だけ、誰かが前の時刻に誰と一緒だったかを照会できる'],
-      hasSecrets() ? ['追及', '赤丸の食い違いを問い詰める。秘密の痕跡には持ち主の名前が出る。その人が痕跡の時刻に嘘をついていれば、突き付けて秘密を暴ける（外すと自分の秘密の時刻が出る。一人一回）']
-        : ['追及', '赤丸の食い違いを問い詰める。今夜は秘密のない、やさしい事件'],
-      ['評決', '最多票の一人を逮捕する。並んだら、弁明を聞いて一度だけ決選投票'],
+      ['証言', '時計が進むたびに、全員がスマホで「どこにいて、誰を見たか」を書く。嘘をついてもよい。テレビが読み上げ、食い違いに赤丸が付く'],
+      ['捜査', '部屋を調べて、手がかりを探す'],
+      ['追及と評決', '食い違いを問い詰め、最後に犯人だと思う一人に投票する'],
     ];
     return `<div class="bp">${header('遊び方', '今夜のきまり')}
       <p class="core">時刻ごとの証言を並べ、<b>食い違い</b>から犯人の嘘を見抜く。</p>
       <ol class="rules">${steps.map(([h, t], i) => `<li><span class="no">${i + 1}</span><div><b>${esc(h)}</b><p>${esc(t)}</p></div></li>`).join('')}</ol>
+      <p class="rules-more">細かいきまりは、その場面が初めて来たときに、画面の左下で説明します。</p>
       ${sheet(`<h2>勝ち負け</h2>
         <p>犯人が逮捕されれば無実の人の勝ち。逃げ切れば犯人と共犯の勝ち。</p>
-        ${hasSecrets() ? `<p><b>完勝</b>：勝ったうえで、自分の秘密も守り切ること。全員が、事件とは別の秘密を抱えている。秘密の時刻に本当のことを言えば疑いは晴れやすいが、完勝はなくなる。</p>
-        <p class="pair"><span class="st keep">秘密を守った</span>嘘をつき通した</p>
-        <p class="pair"><span class="st exp">醜聞</span>突き付けで暴かれた</p>
-        <p class="pair"><span class="st told">打ち明けた</span>本当のことを話した</p>` : ''}
-        <p class="foot">スマホの画面は、見せても証明になりません（誰の画面にも「人に見せる用」があります）。</p>`, 'side rulesheet')}
+        <p><b>完勝</b>：勝ったうえで、自分の秘密も守り切ること。全員が、事件とは別の秘密を抱えている。</p>
+        <p class="pair"><span class="st keep">秘密を守った</span>秘密の時刻に嘘をつき通した</p>
+        <p class="pair"><span class="st exp">秘密が崩れた</span>暴かれた、または自分で話した</p>
+        <p class="foot">スマホの画面は、見せても証明になりません。</p>`, 'side rulesheet')}
       ${phasebar('事件発生', '<span class="hint">進行役のスマホで次へ</span>')}</div>`;
   },
   discover() {
@@ -1214,7 +1278,8 @@ const VIEWS = {
     const pts = S.points.map((p) => `<li>${esc(p.text)}</li>`).join('') || `<li class="none">${TIMES[S.cur]} の証言に、目立った食い違いはない。</li>`;
     return `<div class="bp">${header(`${TIMES[S.cur]} の追及`, '追及')}
       <div class="points"><h2>論点</h2><ol>${pts}</ol>
-        <p class="how">${hasSecrets() ? 'その時刻に嘘をついていそうな痕跡の持ち主がいたら、スマホの「突き付ける」から。一人一回。' : '気になることは、本人に直接聞いてください。'}話し尽きたら、スマホの「話し合いを終えてよい」を。</p></div>
+        <p class="how">${hasSecrets() ? 'その時刻に嘘をついていそうな痕跡の持ち主がいたら、スマホの「突き付ける」から。一人一回。' : '気になることは、本人に直接聞いてください。'}話し尽きたら、スマホの「話し合いを終えてよい」を。</p>
+        <h2 class="mt">推理の問い</h2>${board()}</div>
       ${sheet(`<h2>行動表</h2>${table(S.cur, { conflicts: ks })}<h2 class="mt">公開された手がかり</h2>${evidenceList(S.c.cast.length >= 7 ? 2 : 4)}`, 'side')}
       <div class="dlg cpu" id="cpuLine" hidden></div>
       ${phasebar(TIMES[S.cur], readyHint() + timerBox())}</div>`;
@@ -1222,8 +1287,9 @@ const VIEWS = {
   discuss() {
     const ks = findConflicts(cc());
     return `<div class="bp">${header('評決の前に', '最後の話し合い')}
-      ${sheet(`<h2>行動表</h2>${table(-1, { conflicts: ks })}`, 'left')}
+      ${sheet(`<h2>行動表</h2>${table(-1, { conflicts: ks })}<h2 class="mt">推理の問い</h2>${board()}`, 'left')}
       ${sheet(`<h2>公開された手がかり</h2>${evidenceList(9)}`, 'side')}
+      ${S.hint ? `<div class="dlg hint"><b>探偵の勘</b><p id="hintText">${esc(S.hint)}</p></div>` : ''}
       ${phasebar('評決', readyHint() + timerBox())}</div>`;
   },
   // 決選投票の前：票の並んだ人だけを出し、弁明を聞く

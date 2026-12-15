@@ -48,7 +48,7 @@ export function generateCase({ players = 8, difficulty = 'normal', seed = Date.n
   for (let attempt = 0; attempt < maxTries; attempt++) {
     const s = (seed + attempt * 7919) >>> 0;
     // 事件の型：二人の落とし物／身代わり二人／凶器の目撃（やさしいは目撃の型を使わない）
-    const types = difficulty === 'easy' ? ['two', 'two', 'double'] : ['two', 'two', 'double', 'witness', 'witness'];
+    const types = (DIFFICULTY[difficulty] || DIFFICULTY.normal).types;
     const caseType = types[(s >>> 3) % types.length];
     const c = tryGenerate({ players, difficulty, rng: makeRng(s), cpuCulpritAllowed, cpuIds, practice, caseType });
     if (!c) continue;

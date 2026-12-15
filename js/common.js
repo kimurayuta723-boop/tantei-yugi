@@ -39,7 +39,7 @@ export const PLAN_BOX = {
   dining: [0, 360, 420, 340], billiard: [420, 360, 330, 340], kitchen: [750, 360, 350, 340],
 };
 
-export const DIFF_NAME = { easy: 'やさしい', normal: 'ふつう', hard: 'むずかしい' };
+export const DIFF_NAME = { normal: '標準', hard: '上級' };
 export const SIDE_NAME = { innocent: '無実', culprit: '犯人', accomplice: '共犯' };
 
 export const fmtSec = (ms) => {
