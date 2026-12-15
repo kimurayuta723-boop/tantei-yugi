@@ -434,3 +434,48 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 #stage .runoff-note { position: absolute; left: 0; right: 0; top: 820px; text-align: center; font-size: 28px; line-height: 1.8; letter-spacing: .06em; }
 #stage .mini-sk { display: inline-block; margin-left: 8px; font-size: 15px; padding: 0 6px; border: 1px dashed currentColor; letter-spacing: .04em; vertical-align: middle; }
 #stage .cf-reject .stake { margin-top: 14px; font-size: 26px; }
+#stage .card .pb { margin: 2px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 18px; line-height: 1.45; }
+#stage .card .pb dt { opacity: .6; font-size: 15px; letter-spacing: .06em; padding-top: 2px; }
+#stage .card .pb dd { margin: 0; }
+
+/* 答え合わせ */
+#stage .routebox { position: absolute; left: 56px; top: 146px; width: 1100px; height: 700px; pointer-events: none; }
+#stage .routebox .route { position: absolute; inset: 0; stroke-dashoffset: 2000; animation: draw 6s ease-out .4s forwards; }
+#stage .routebox .route polyline { stroke-dasharray: 2000; stroke-dashoffset: 2000; animation: draw 5s ease-out .4s forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+#stage .rmk { position: absolute; width: 92px; text-align: center; background: var(--paper); color: var(--ink); font-size: 22px; padding: 4px 0; border: 2px solid var(--ink); opacity: 0; animation: pop .4s ease-out forwards; font-variant-numeric: tabular-nums; }
+#stage .rmk.crime { background: var(--red); color: #fff; border-color: var(--red); }
+#stage .rlab { position: absolute; left: 18px; bottom: -44px; font-size: 24px; letter-spacing: .08em; }
+@keyframes pop { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
+#stage .sheet.ansheet { top: 36px; max-height: 960px; gap: 10px; }
+#stage .t.ans { font-size: 17px; }
+#stage .t.ans th, #stage .t.ans td { height: 58px; padding: 2px 4px; line-height: 1.25; }
+#stage .t.ans thead th { font-size: 18px; }
+#stage .t.ans td b { display: block; font-weight: 700; }
+#stage .t.ans td s { display: block; font-size: 14px; opacity: .65; }
+#stage .t.ans td em { display: inline-block; font-style: normal; font-size: 13px; border: 1.5px solid var(--ink); padding: 0 5px; margin-top: 2px; letter-spacing: .08em; }
+#stage .t.ans td em.k { border-color: var(--red); color: var(--red); }
+#stage .t.ans td em.s { border-style: dashed; }
+#stage .t.ans td.lie { background: rgba(194,58,34,.07); }
+#stage .t.ans tr.cul th { font-weight: 700; }
+#stage .t.ans tr.cul th small { margin-left: 6px; font-size: 13px; color: var(--red); }
+#stage .t.ans td.a { opacity: 0; animation: pop .4s ease-out forwards; }
+#stage .t.ans td.t0 { animation-delay: .8s; } #stage .t.ans td.t1 { animation-delay: 2s; } #stage .t.ans td.t2 { animation-delay: 3.2s; } #stage .t.ans td.t3 { animation-delay: 4.4s; }
+#stage .anote { font-size: 14px; opacity: .7; margin: 0; }
+#stage .why { margin: 0; padding-left: 1.4em; font-size: 18px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px; }
+#stage .why li { opacity: 0; animation: pop .5s ease-out forwards; }
+/* 自己紹介 */
+#stage .dlg.meetd .prof { list-style: none; margin: 6px 0 4px; padding: 0; display: grid; gap: 2px; font-size: 22px; line-height: 1.5; }
+#stage .dlg.meetd .prof span { display: inline-block; width: 4.5em; font-size: 17px; opacity: .65; letter-spacing: .1em; }
+#stage .dlg.meetd .ask { font-size: 22px; opacity: .85; }
+#stage .rlab { left: auto; right: 0; bottom: auto; top: -40px; }
+#stage .t.ans { font-size: 19px; }
+#stage .t.ans th, #stage .t.ans td { height: 64px; }
+#stage .t.ans td s { font-size: 15px; }
+#stage .whybox { position: absolute; left: 56px; top: 858px; width: 1100px; color: var(--line); }
+#stage .whybox h2 { display: none; }
+#stage .whybox .why { font-size: 19px; line-height: 1.5; gap: 4px; }
+#stage .ansplan { position: absolute; inset: 0; transform-origin: 56px 146px; transform: scale(.84); }
+#stage .whybox { top: 752px; }
+#stage .dlg.meetd, #stage .dlg.meetd.n7, #stage .dlg.meetd.n8 { top: 650px; height: auto; min-height: 230px; padding-bottom: 20px; }
+#stage .dlg.meetd > div { gap: 6px; }

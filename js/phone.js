@@ -2,6 +2,8 @@
 // テレビから届く公開の情報（P）と、自分だけの情報（V）で画面を組み立て、操作をテレビへ送る。
 import { createNet } from './net.js';
 import { esc, SHORT, FULL, ROLE, ROOM, portrait, mark, MINI, ALL_ROOMS, SEARCH_ROOMS, DIFF_NAME, SIDE_NAME, TIMES, fmtSec } from './common.js';
+import { CHARACTERS } from './engine/data.js';
+import { PUBLIC } from './engine/texts.js';
 
 const SOLO = window.TY_SOLO || null;
 const app = document.getElementById('app');
@@ -27,6 +29,7 @@ async function boot() {
 const arr = (x) => (Array.isArray(x) ? x : x && typeof x === 'object' ? Object.values(x) : []);
 function fixPub(p) {
   p.runoff = arr(p.runoff); p.stakes = p.stakes || {};
+  if (p.phase !== 'meet' && typeof ui !== 'undefined') ui.introDone = false;
   p.published = arr(p.published); p.cast = arr(p.cast); p.names = arr(p.names); p.order = arr(p.order); p.points = arr(p.points); p.exposed = arr(p.exposed);
   p.summary = arr(p.summary).map((x) => ({ time: x.time, lines: arr(x.lines) }));
   p.table = arr(p.table).map((r) => ({ id: r.id, rows: arr(r.rows).map((x) => ({ room: x.room || '', saw: arr(x.saw) })) }));
@@ -97,7 +100,7 @@ function topbar() {
   ${ui.tab === 'role' || ui.tab === 'rec' ? `<button class="showsw" id="showSw">人に見せる用に切り替える</button>` : ''}`;
 }
 // 自分の操作を待っている画面か（ほかのタブを見ているときに印を出す）
-const needsMe = () => P && (!!V.trickChoice || (P.phase === 'testimony' && V.myTurn && !V.sent) || (P.phase === 'investigate' && !(V.act && V.act.done)) || (P.phase === 'vote' && !V.vote) || !!V.asked);
+const needsMe = () => P && ((P.phase === 'meet' && P.introNow === me() && !ui.introDone) || !!V.trickChoice || (P.phase === 'testimony' && V.myTurn && !V.sent) || (P.phase === 'investigate' && !(V.act && V.act.done)) || (P.phase === 'vote' && !V.vote) || !!V.asked);
 const timer = () => P && P.deadline ? `<span class="tm" id="tm">残り ${fmtSec(left())}</span>` : '';
 const head = (title, right = '') => `<div class="ph"><h2>${esc(title)}</h2>${right || timer()}</div>`;
 const look = (msg) => `<div class="look"><p>${msg}</p></div>`;
@@ -195,7 +198,7 @@ function hostControls() {
   let b = '';
   if (ph === 'lobby') b = '';
   else if (ph === 'result') b = '<button data-h="again">もう一度遊ぶ</button>';
-  else if (['truth', 'will', 'secrets', 'rules', 'discover', 'meet', 'gogai', 'practice', 'check', 'findings', 'event', 'clock'].includes(ph) || (ph === 'reveal' && P.sub === 'done') || (ph === 'tsuikyu' && P.sub === 'confront-done')) b = '<button data-h="next">次へ</button>';
+  else if (['truth', 'answer', 'will', 'secrets', 'sequel', 'rules', 'discover', 'meet', 'gogai', 'practice', 'check', 'findings', 'event', 'clock'].includes(ph) || (ph === 'reveal' && P.sub === 'done') || (ph === 'tsuikyu' && P.sub === 'confront-done')) b = '<button data-h="next">次へ</button>';
   else if (P.deadline && ((ph === 'tsuikyu' && !P.sub) || ['discuss', 'runoff', 'vote'].includes(ph))) b = '<button data-h="extend" class="ghost">30秒延長</button>';
   else if (P.deadline) b = '<button data-h="extend" class="ghost">30秒延長</button><button data-h="skip">先へ進める</button>';
   hostbar.innerHTML = b ? `<div class="hb"><small>進行役</small>${b}</div>` : '';
@@ -216,7 +219,7 @@ function render() {
   else if (ui.tab === 'role') body = topbar() + `<main class="pad">${roleCard()}</main>`;
   else if (ui.tab === 'rec') body = topbar() + recordTab();
   else if (ui.tab === 'ev') body = topbar() + evidenceTab();
-  else body = topbar() + (V.exposed ? '<p class="banner">あなたの秘密は暴かれた。<b>醜聞</b></p>' : '') + (V.trickChoice && P.phase !== 'meet' ? `<main class="pad">${trickChooser()}</main>` : '') + f();
+  else body = topbar() + nowBar() + (['testimony', 'check'].includes(P.phase) ? concealBox() : '') + (V.exposed ? '<p class="banner">あなたの秘密は暴かれた。<b>醜聞</b></p>' : '') + (V.trickChoice && P.phase !== 'meet' ? `<main class="pad">${trickChooser()}</main>` : '') + f();
   const y = window.scrollY;
   app.innerHTML = body;
   bind();
@@ -224,6 +227,36 @@ function render() {
 }
 const T = (i) => TIMES[i] || '';
 
+// いまやること：その場面で自分がすることを一行で
+function nowLine() {
+  const ph = P.phase, sub = P.sub;
+  if (V.trickChoice) return '工作を一つ選ぶ（誰にも見られないように）';
+  switch (ph) {
+    case 'meet': return P.introNow === me() && !ui.introDone ? '台本を声に出して読み、「読み終えた」を押す' : '自己紹介を聞く。自分の役と秘密は、人に見られないように読む';
+    case 'answer': return 'テレビで、本当の行動と推理の筋を確かめる';
+    case 'sequel': return 'テレビで、翌朝の新聞を見る';
+    case 'rules': return 'テレビで今夜のきまりを確かめる';
+    case 'discover': case 'gogai': case 'event': case 'reveal': case 'truth': case 'will': case 'secrets': return 'テレビを見る';
+    case 'practice': return '読み上げを聞いて、矛盾の見つけ方を覚える';
+    case 'clock': return 'テレビの時計を見る。次は一人ずつ証言';
+    case 'testimony': return V.myTurn && !V.sent ? 'この時刻にいた部屋と、見た人を選んで送る（嘘でもよい）' : '読み上げを聞き、ほかの人の話と食い違うところを探す';
+    case 'check': return '赤丸の食い違いを確かめる';
+    case 'investigate': {
+      const a = V.act;
+      if (a && a.done) return 'ほかの人の捜査が終わるのを待つ';
+      if (a && a.kind === 'search') return '見つけたものを公開するか伏せるか決めて、報告する';
+      return '部屋を一つ調べるか、記録を照会する';
+    }
+    case 'findings': return 'みんなの報告を聞く。はったりかもしれない';
+    case 'tsuikyu': return sub ? 'テレビを見る' : (P.secrets ? '論点について話す。嘘をついていそうな痕跡の持ち主に突き付ける。話し尽きたら「終えてよい」' : '論点について話す。話し尽きたら「終えてよい」');
+    case 'discuss': return '犯人は誰か話し合う。話し尽きたら「終えてよい」';
+    case 'runoff': return '票の並んだ人の弁明を聞く';
+    case 'vote': return V.vote ? '開票を待つ' : '犯人だと思う一人に投票する';
+    case 'result': return '結果を確かめる。もう一度遊ぶときは進行役が押す';
+    default: return '';
+  }
+}
+const nowBar = () => { const t = nowLine(); return t ? `<p class="nowbar"><span>いまやること</span>${esc(t)}</p>` : ''; };
 /* ---------- わかったこと・証拠 ---------- */
 function summaryBox(onlyLast = false) {
   const list = onlyLast ? P.summary.slice(-1) : P.summary;
@@ -236,9 +269,22 @@ function evidenceTab() {
   return `<main class="pad"><div class="ph"><h2>証拠</h2><span class="tm">公開されたものだけ</span></div>
     ${summaryBox()}
     ${cards ? `<div class="ecards">${cards}</div>` : ''}
-    <section class="box"><p class="kick">そのほかの手がかり</p><ul class="ev">${rest || '<li class="mu">まだない</li>'}</ul></section></main>`;
+    <section class="box"><p class="kick">そのほかの手がかり</p><ul class="ev">${rest || '<li class="mu">まだない</li>'}</ul></section>
+    ${personBook()}</main>`;
 }
 
+// 人物帳：持ち物と、残す痕跡（落とし物・匂い・秘密の痕跡には名前が出る。凶器には出ない）
+// 表の顔・間柄・噂（顔合わせで皆が聞いたこと）
+function pubLines(id) {
+  const P0 = PUBLIC[id]; if (!P0) return '';
+  const rel = P0.rel ? (cast().some((x) => x.id === P0.rel.to) ? P0.rel.text : P0.rel.alt) : '';
+  return `<p><span>表の顔</span>${esc(P0.face)}</p><p><span>間柄</span>${esc(rel)}</p><p><span>噂</span>${esc(P0.rumor)}</p>`;
+}
+function personBook() {
+  const rows = cast().map((x) => { const C = CHARACTERS[x.id]; return `<li><img src="${portrait(x.id)}" alt=""><div><b>${mark(x.id, 14)} ${esc(SHORT(x.id))}<small>${esc(ROLE(x.id))}</small></b>
+    <p><span>持ち物</span>${esc(C.item)}</p><p><span>残す痕跡</span>${esc(C.trace)}</p>${pubLines(x.id)}</div></li>`; }).join('');
+  return `<section class="box"><p class="kick">人物帳</p><ul class="pbook">${rows}</ul></section>`;
+}
 /* ---------- 行動表（スマホ版）と疑いメモ ---------- */
 const MEMO = ['？', '怪', '白'];
 const memoKey = () => `ty-memo-${P.code}`;
@@ -272,7 +318,17 @@ const SCREENS = {
       ${myName ? `<p class="mu small">あなたの名前は「${esc(myName)}」です。入り直すときも、この名前で入ってください。</p>` : ''}
       <ol class="names">${names}</ol>${host}</main>`;
   },
-  meet() { return `<main class="pad">${roleCard()}<p class="mu small">上のタブで「役と秘密」「本当の記録」をいつでも見られます。人に見られないように。</p></main>`; },
+  meet() {
+    // 自分の番：台本を声に出して読む
+    if (P.introNow === me() && !ui.introDone) {
+      return `<main class="pad"><section class="box big script"><p class="kick">あなたの番です。声に出して読んでください</p><p class="say">${esc(V.script || '')}</p></section>
+        <button class="go" id="introGo">読み終えた</button></main>`;
+    }
+    const now = P.introNow ? `<p class="nowsay">自己紹介中：<b>${mark(P.introNow, 16)} ${esc(SHORT(P.introNow))}</b></p>` : '';
+    return `<main class="pad">${now}${roleCard()}<p class="mu small">上のタブで「役と秘密」「本当の記録」をいつでも見られます。人に見られないように。</p></main>`;
+  },
+  answer() { return `<main class="pad">${look('テレビで、この夜に本当に起きたことを確かめてください。')}</main>`; },
+  sequel() { return `<main class="pad">${look('翌朝の新聞が届きました。テレビを見てください。')}</main>`; },
   discover() { return `<main class="pad">${look('……誰かの叫び声がした。<br>テレビを見てください。')}</main>`; },
   rules() { return `<main class="pad">${look('テレビで、今夜のきまりを確かめてください。')}<p class="mu small">秘密の相手がいる人は、今のうちに目配せで口裏を合わせておきましょう。証言は一人ずつなので、相手の後なら合わせられます。</p></main>`; },
   gogai() { return SCREENS.meet(); },
@@ -359,19 +415,20 @@ function investigate() {
       : '<p class="sn">誰かの秘密の痕跡です。事件と関係があるとは限りません。追及の時間に、持ち主の証言へ突き付けて当たれば、その人の秘密が暴かれます。公開しなくても、見つけたあなたは突き付けられます。</p>';
     const items = a.found.map((f) => `<li class="fd ${f.kind === 'secret' ? 'secretf' : ''}"><p>${esc(f.text)}</p>${note(f)}<div class="seg sm"><button data-pub="${f.id}" data-v="1" class="${ui.pub[f.id] ? 'on' : ''}">公開する</button><button data-pub="${f.id}" data-v="0" class="${ui.pub[f.id] ? '' : 'on'}">伏せる</button></div></li>`).join('');
     return `<main class="pad">${head(title)}<section class="box"><p class="kick">${esc(ROOM(a.room))}を調べた</p>
-      <ul class="found">${items || '<li class="mu">めぼしいものは見つからなかった。</li>'}</ul></section>
+      <ul class="found">${items || '<li class="mu">めぼしいものは見つからなかった。</li>'}</ul>
+      ${a.more ? '<p class="mu small">この部屋には、まだ何かありそうだ。ほかの人が調べると、別のものが見つかるかもしれない。</p>' : ''}</section>
       <p class="mu small">公開した手がかりはテレビに出ます。伏せた手がかりは、あなただけが知っています。</p>
       ${Object.values(ui.pub).some(Boolean) ? '' : `<p class="lab">何も公開しないときの報告</p><div class="seg sm"><button data-claim="none" class="${ui.claim !== 'keep' ? 'on' : ''}">「何も見つからなかった」</button><button data-claim="keep" class="${ui.claim === 'keep' ? 'on' : ''}">「見つけたが、今は言えない」</button></div>
       <p class="mu small">どちらを名乗るかは、実際に見つけたかどうかと関係なく選べます。</p>`}
       <button class="go" id="pubGo">これで報告する</button></main>`;
   }
   const canInq = V.canInquire && P.cur >= 1;
-  const modes = [['search', '部屋を調べる', true], ['inquire', `記録を照会${V.canInquire ? '' : '（済）'}`, canInq], ...(V.canConceal ? [['conceal', '隠蔽工作', true]] : [])];
+  const modes = [['search', '部屋を調べる', true], ['inquire', `記録を照会${V.canInquire ? '' : '（済）'}`, canInq]];
   const seg = `<div class="seg">${modes.map(([k, l, ok]) => `<button data-mode="${k}" class="${ui.act === k ? 'on' : ''}" ${ok ? '' : 'disabled'}>${l}</button>`).join('')}</div>`;
   let body = '';
   if (ui.act === 'search') {
     const rooms = ALL_ROOMS.map((r) => { const [x, y, w, h] = MINI[r]; return `<button class="mr btn ${ui.room === r ? 'on' : ''}" data-sroom="${r}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><span>${ROOM(r)}</span></button>`; }).join('');
-    body = `<p class="small">${T(P.cur)} までに残った手がかりが見つかります。足跡の数は夜全体のものです。</p><div class="mini">${rooms}</div>
+    body = `<p class="small">${T(P.cur)} までに残った手がかりから、まだ見ていないものを先に、一度に2つまで見つけます。足跡の数は夜全体のものです。</p><div class="mini">${rooms}</div>
       <button class="go" id="actGo" ${ui.room ? '' : 'disabled'}>${ui.room ? esc(ROOM(ui.room)) + 'を調べる' : '部屋を選んでください'}</button>`;
   } else if (ui.act === 'inquire') {
     const ppl = cast().filter((x) => x.id !== me()).map((x) => `<button class="chip p ${ui.person === x.id ? 'on' : ''}" data-ip="${x.id}">${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
@@ -389,7 +446,19 @@ function investigate() {
       <p class="mu small">どちらを名乗るかは、実際に見つけたかどうかと関係なく選べます。</p>
       <button class="go" id="actGo" ${ui.clue && ui.to ? '' : 'disabled'}>動かす</button>`;
   }
-  return `<main class="pad">${head(title)}${seg}${body}</main>`;
+  const done = V.concealDone && V.concealDone.cur === P.cur ? `<section class="box trickbox"><p class="kick">隠蔽工作（済）</p><p>${esc(V.concealDone.item)}を、${esc(V.concealDone.fromName)}から${esc(V.concealDone.toName)}へ移した。${esc(V.concealDone.fromName)}には引きずった跡が残っている。</p></section>` : '';
+  return `<main class="pad">${head(title)}${done}${seg}${body}</main>`;
+}
+// 犯人の隠蔽工作（一度だけ）：証言から赤丸のあいだに予約し、捜査が始まる瞬間に行う
+function concealBox() {
+  if (!V.canConceal || !V.ownClues.length) return '';
+  const own = V.ownClues.map((c) => `<button class="chip ${ui.cc === c.id ? 'on' : ''}" data-cc="${c.id}">${esc(c.text.split('。')[0].replace(/が(落ちていた|隠されていた)$/, ''))}（${esc(ROOM(c.room))}）</button>`).join('');
+  const rooms = ALL_ROOMS.map((r) => `<button class="chip ${ui.ct === r ? 'on' : ''}" data-ct="${r}">${ROOM(r)}</button>`).join('');
+  const plan = V.concealPlan ? `<p class="small">予約中：${esc(V.concealPlan.item)}を${esc(V.concealPlan.to)}へ移す。<button class="link" id="concealCancel">取り消す</button></p>` : '';
+  return `<main class="pad"><details class="box trickbox" ${ui.ccOpen ? 'open' : ''} id="ccBox"><summary class="kick">隠蔽工作（一度だけ・誰にも見られないように）</summary>
+    <p class="small">自分の手がかりを一つ、別の部屋へ移せます。捜査が始まる瞬間、誰かが調べるより先に行われます。元の部屋には「引きずった跡」が残ります。あなた自身も、いつもどおり捜査をします。</p>
+    ${plan}<p class="lab">動かすもの</p><div class="chips">${own}</div><p class="lab">移す先</p><div class="chips">${rooms}</div>
+    <button class="go ghostb" id="concealGo" ${ui.cc && ui.ct ? '' : 'disabled'}>この内容で予約する</button></details></main>`;
 }
 
 function actSummary() {
@@ -418,11 +487,11 @@ function tsuikyu() {
     const ppl = cast().filter((x) => x.id !== me() && !P.exposed.includes(x.id)).map((x) => `<button class="chip p ${ui.person === x.id ? 'on' : ''}" data-ip="${x.id}">${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
     const ts = TIMES.slice(0, P.cur + 1).map((t, i) => i === 0 ? '' : `<button class="chip ${ui.time === i ? 'on' : ''}" data-it="${i}">${t}</button>`).join('');
     return `<main class="pad">${head('突き付ける', '')}
-      <p class="small">秘密の痕跡と、それを持つと思う人と、その人が嘘をついた時刻を選びます。三つとも合えば、その人の秘密が暴かれます。一人一回。</p>
+      <p class="small">秘密の痕跡と、その持ち主だと思う人を選びます。痕跡には持ち主の名前が出ています。その人が痕跡の時刻に嘘をついていれば、秘密が暴かれます。本当のことを言っていれば、何も起きません。一人一回。</p>
       ${V.mySecretTime ? `<p class="warnbox">外したら、あなたの秘密の時刻（${esc(V.mySecretTime)}）がテレビに出ます。</p>` : ''}
       <p class="lab">痕跡</p><div class="chips col">${tr || '<span class="mu small">まだ知っている痕跡がありません。公開された痕跡か、自分で見つけた痕跡だけ使えます。</span>'}</div>
-      <p class="lab">誰に</p><div class="chips">${ppl}</div><p class="lab">どの時刻の証言に</p><div class="chips">${ts}</div>
-      <button class="go" id="cfGo" ${ui.clue && ui.person && ui.time != null ? '' : 'disabled'}>突き付ける</button>
+      <p class="lab">誰に</p><div class="chips">${ppl}</div>
+      <button class="go" id="cfGo" ${ui.clue && ui.person ? '' : 'disabled'}>突き付ける</button>
       <button class="link" data-mode2="">やめる</button></main>`;
   }
   if (ui.mode === 'ask') {
@@ -446,7 +515,6 @@ function tsuikyu() {
     <section class="box"><p class="kick">論点</p><ol class="pts">${pts || '<li class="mu">目立った食い違いはない</li>'}</ol></section>
     <div class="acts">
       ${P.secrets ? `<button class="go" data-mode2="confront" ${V.usedConf ? 'disabled' : ''}>${V.usedConf ? '突き付けは使った' : '突き付ける'}</button>` : ''}
-      <button class="go ghostb" data-mode2="ask" ${V.usedAsk ? 'disabled' : ''}>${V.usedAsk ? '尋問は使った' : '尋問する'}</button>
     </div>
     ${miniTable(P.cur)}${V.ready ? '<p class="mu small center">「終えてよい」を押しました。全員がそろうと次へ進みます。</p>' : '<button class="go ghostb" id="readyGo">話し合いを終えてよい</button>'}</main>`;
 }
@@ -488,6 +556,12 @@ function bind() {
   $$('[data-pub]').forEach((b) => b.onclick = () => { ui.pub[b.dataset.pub] = b.dataset.v === '1'; re(); });
   const pg = $('#pubGo'); if (pg) pg.onclick = () => { pg.disabled = true; send({ k: 'publish', ids: Object.keys(ui.pub).filter((k) => ui.pub[k]), claim: ui.claim || 'none' }); ui.claim = null; };
   $$('[data-claim]').forEach((b) => b.onclick = () => { ui.claim = b.dataset.claim; re(); });
+  const ig = $('#introGo'); if (ig) ig.onclick = () => { ui.introDone = true; send({ k: 'introDone' }); render(); };
+  $$('[data-cc]').forEach((b) => b.onclick = () => { ui.cc = b.dataset.cc; ui.ccOpen = true; re(); });
+  $$('[data-ct]').forEach((b) => b.onclick = () => { ui.ct = b.dataset.ct; ui.ccOpen = true; re(); });
+  const ccb = $('#ccBox'); if (ccb) ccb.ontoggle = () => { ui.ccOpen = ccb.open; };
+  const cgo = $('#concealGo'); if (cgo) cgo.onclick = () => { send({ k: 'concealPlan', clueId: ui.cc, room: ui.ct }); ui.cc = null; ui.ct = null; };
+  const ccx = $('#concealCancel'); if (ccx) ccx.onclick = () => send({ k: 'concealPlan', clueId: null });
   $$('[data-trick]').forEach((b) => b.onclick = () => { $$('[data-trick]').forEach((x) => x.disabled = true); send({ k: 'trick', key: b.dataset.trick }); });
   // 追及
   $$('[data-mode2]').forEach((b) => b.onclick = () => { ui.mode = b.dataset.mode2 || null; ui.clue = null; ui.person = null; ui.time = null; ui.qt = null; ui.qr = null; ui.qw = null; render(); window.scrollTo(0, 0); });
@@ -496,7 +570,7 @@ function bind() {
   $$('[data-qt]').forEach((b) => b.onclick = () => { ui.qt = +b.dataset.qt; re(); });
   $$('[data-qr]').forEach((b) => b.onclick = () => { ui.qr = b.dataset.qr; re(); });
   $$('[data-qw]').forEach((b) => b.onclick = () => { ui.qw = b.dataset.qw; re(); });
-  const cg = $('#cfGo'); if (cg) cg.onclick = () => { cg.disabled = true; send({ k: 'confront', clueId: ui.clue, person: ui.person, time: ui.time }); ui.mode = null; };
+  const cg = $('#cfGo'); if (cg) cg.onclick = () => { cg.disabled = true; send({ k: 'confront', clueId: ui.clue, person: ui.person }); ui.mode = null; };
   const kg = $('#askGo'); if (kg) kg.onclick = () => {
     kg.disabled = true;
     send({ k: 'ask', person: ui.person, q: { kind: ui.qk, time: ui.qt, room: ui.qk === 'room' ? ui.qr : null, who: ui.qk === 'saw' ? ui.qw : null } }); ui.mode = null;

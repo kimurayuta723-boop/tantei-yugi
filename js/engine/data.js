@@ -101,12 +101,12 @@ export const TRICKS = [
   { id: 'clock',  name: '時計の針を動かす',     flaw: '大時計のガラスの蓋の留め金が外れたまま' },
   { id: 'swap',   name: '落とし物のすり替え',   flaw: 'すり替えた品だけが乾いている' },
   { id: 'wipe',   name: '足跡を拭き消す',       flaw: '床の一部だけが濡れて光っている' },
-  { id: 'move',   name: '凶器を移す',           flaw: '凶器に、隠し場所にはない{trace}' },
+  { id: 'move',   name: '凶器を移す',           flaw: '凶器の包み布が、隠し場所のものではない。誰かが後から持ち込んだらしい' },
   { id: 'witness',name: '証人を作る',           flaw: '書き加えられた記録は、その人の行動と一か所だけ食い違う' },
 ];
 
 export const DIFFICULTY = {
   easy:   { times: 3, secrets: false, pairs: 0, lines: 3, trick: false, accompliceFrom: 99, decoyVisit: true },
-  normal: { times: 4, secrets: true,  pairs: 1, lines: 2, trick: true,  accompliceFrom: 7, decoyVisit: false },
+  normal: { times: 4, secrets: true,  pairs: 1, lines: 2, trick: true,  accompliceFrom: 7, decoyVisit: true },
   hard:   { times: 4, secrets: true,  pairs: 2, lines: 2, trick: true,  accompliceFrom: 6, decoyVisit: true },
 };

@@ -218,3 +218,12 @@ p, li { text-wrap: pretty; }
 .tricks { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
 .tricks li { border-top: 1px solid rgba(31,29,26,.2); padding-top: 12px; }
 .tricks li b { display: block; margin-bottom: 4px; }
+.nowbar { margin: 0; padding: 10px 16px; border-bottom: 1px solid rgba(31,29,26,.18); font-size: 14px; line-height: 1.6; letter-spacing: .02em; }
+.nowbar span { display: inline-block; margin-right: 10px; font-size: 11px; letter-spacing: .2em; opacity: .65; }
+.pbook { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.pbook li { display: flex; gap: 12px; align-items: flex-start; border-top: 1px solid rgba(31,29,26,.15); padding-top: 10px; }
+.pbook img { width: 40px; height: 53px; object-fit: cover; flex-shrink: 0; }
+.pbook b { display: block; font-size: 15px; } .pbook b small { margin-left: 8px; font-weight: 400; opacity: .7; font-size: 12px; }
+.pbook p { margin: 2px 0 0; font-size: 13px; line-height: 1.6; } .pbook p span { display: inline-block; width: 5.5em; opacity: .65; font-size: 11px; letter-spacing: .08em; }
+.script .say { font-size: 20px; line-height: 1.9; }
+#introGo { margin-top: 16px; }
