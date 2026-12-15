@@ -27,6 +27,7 @@ async function boot() {
 const arr = (x) => (Array.isArray(x) ? x : x && typeof x === 'object' ? Object.values(x) : []);
 function fixPub(p) {
   p.published = arr(p.published); p.cast = arr(p.cast); p.names = arr(p.names); p.order = arr(p.order); p.points = arr(p.points); p.exposed = arr(p.exposed);
+  p.summary = arr(p.summary).map((x) => ({ time: x.time, lines: arr(x.lines) }));
   p.table = arr(p.table).map((r) => ({ id: r.id, rows: arr(r.rows).map((x) => ({ room: x.room || '', saw: arr(x.saw) })) }));
   return p;
 }
@@ -85,7 +86,7 @@ function topbar() {
     <img src="${portrait(V.ch)}" alt="">
     <div><b>${mark(V.ch, 18)} ${esc(FULL(V.ch))}</b><small>${esc(ROLE(V.ch))}</small></div>
   </header>
-  <nav class="tabs">${tab('game', '進行')}${tab('role', '役と秘密')}${tab('rec', '本当の記録')}</nav>`;
+  <nav class="tabs">${tab('game', '進行')}${tab('role', '役と秘密')}${tab('rec', '本当の記録')}${tab('ev', '証拠')}</nav>`;
 }
 // 自分の操作を待っている画面か（ほかのタブを見ているときに印を出す）
 const needsMe = () => P && ((P.phase === 'testimony' && V.myTurn && !V.sent) || (P.phase === 'investigate' && !(V.act && V.act.done)) || (P.phase === 'vote' && !V.vote) || !!V.asked);
@@ -189,6 +190,7 @@ function render() {
   if (P.phase === 'lobby' || !V.seated) body = f();
   else if (ui.tab === 'role') body = topbar() + `<main class="pad">${roleCard()}</main>`;
   else if (ui.tab === 'rec') body = topbar() + recordTab();
+  else if (ui.tab === 'ev') body = topbar() + evidenceTab();
   else body = topbar() + (V.exposed ? '<p class="banner">あなたの秘密は暴かれた。<b>醜聞</b></p>' : '') + f();
   const y = window.scrollY;
   app.innerHTML = body;
@@ -196,6 +198,21 @@ function render() {
   if (ui.keepScroll) window.scrollTo(0, y);
 }
 const T = (i) => TIMES[i] || '';
+
+/* ---------- わかったこと・証拠 ---------- */
+function summaryBox(onlyLast = false) {
+  const list = onlyLast ? P.summary.slice(-1) : P.summary;
+  if (!list.length) return '';
+  return `<section class="sumbox"><p class="kick">わかったこと</p>${list.map((x) => `<div class="sline"><b>${esc(x.time)}</b><ul>${x.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>`).join('')}</section>`;
+}
+function evidenceTab() {
+  const cards = P.published.filter((x) => x.img).map((x) => `<figure class="ecard"><img src="img/${x.img}.jpg" alt=""><figcaption><small>${esc(ROOM(x.room))}</small>${esc(x.text)}</figcaption></figure>`).join('');
+  const rest = P.published.filter((x) => !x.img).map((x) => `<li><b>${esc(ROOM(x.room))}</b>${esc(x.text)}${x.kind === 'secret' ? '<span class="tag">秘密の痕跡</span>' : ''}</li>`).join('');
+  return `<main class="pad"><div class="ph"><h2>証拠</h2><span class="tm">公開されたものだけ</span></div>
+    ${summaryBox()}
+    ${cards ? `<div class="ecards">${cards}</div>` : ''}
+    <section class="box"><p class="kick">そのほかの手がかり</p><ul class="ev">${rest || '<li class="mu">まだない</li>'}</ul></section></main>`;
+}
 
 /* ---------- 行動表（スマホ版）と疑いメモ ---------- */
 const MEMO = ['？', '怪', '白'];
@@ -237,7 +254,7 @@ const SCREENS = {
       <section class="box big"><p class="kick">あなたの 21:00 の証言（テレビが読み上げます）</p><p class="say">${esc(V.practice || '')}</p></section>
       <p class="mu small">21:00 の証言は全員、この文のとおりです。ここから矛盾の見つけ方を練習します。</p></main>`;
   },
-  clock() { return `<main class="pad">${look(`時計が ${T(P.cur)} へ進みました。<br>証言の順：${P.order.map((x) => esc(SHORT(x))).join('・')}`)}</main>`; },
+  clock() { return `<main class="pad">${look(`時計が ${T(P.cur)} へ進みました。<br>証言の順：${P.order.map((x) => esc(SHORT(x))).join('・')}`)}${summaryBox()}</main>`; },
   testimony() {
     if (V.myTurn && !V.sent) return testimonyForm();
     if (V.myTurn && V.sent) return `<main class="pad">${head('申告しました')}${look('時間が来ると、テレビで読み上げられます。')}${miniTable(P.cur)}</main>`;
@@ -255,7 +272,7 @@ const SCREENS = {
   tsuikyu() { return tsuikyu(); },
   discuss() {
     const list = (P.published || []).map((x) => `<li><b>${esc(ROOM(x.room))}</b>${esc(x.text)}${x.kind === 'secret' ? '<span class="tag">秘密の痕跡</span>' : ''}</li>`).join('');
-    return `<main class="pad">${head('最後の話し合い')}${miniTable(P.nT - 1)}
+    return `<main class="pad">${head('最後の話し合い')}${summaryBox()}${miniTable(P.nT - 1)}
       <section class="box"><p class="kick">公開された手がかり</p><ul class="ev">${list || '<li class="mu">なし</li>'}</ul></section></main>`;
   },
   vote() {
@@ -387,6 +404,7 @@ function tsuikyu() {
       <button class="link" data-mode2="">やめる</button></main>`;
   }
   return `<main class="pad">${head(`${T(P.cur)} の追及`)}
+    ${summaryBox(true)}
     <section class="box"><p class="kick">論点</p><ol class="pts">${pts || '<li class="mu">目立った食い違いはない</li>'}</ol></section>
     <div class="acts">
       ${P.secrets ? `<button class="go" data-mode2="confront" ${V.usedConf ? 'disabled' : ''}>${V.usedConf ? '突き付けは使った' : '突き付ける'}</button>` : ''}
@@ -445,5 +463,5 @@ function bind() {
   const vg = $('#voteGo'); if (vg) vg.onclick = () => { if (ui.vote) { vg.disabled = true; send({ k: 'vote', target: ui.vote }); } };
 }
 
-setInterval(() => { const t = document.getElementById('tm'); if (t && P && P.deadline) t.textContent = `残り ${fmtSec(left())}`; }, 500);
+setInterval(() => { const t = document.getElementById('tm'); if (t && P && P.deadline) { const l = left(); t.textContent = `残り ${fmtSec(l)}`; t.classList.toggle('hurry', l > 0 && l <= 10000); } }, 500);
 boot();

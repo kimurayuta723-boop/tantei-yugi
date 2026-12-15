@@ -29,6 +29,10 @@ const vnum = (t) => esc(t).replace(/\d{1,2}/g, (d) => `<span class="tcy">${d}</s
 const EVENT_IMG = { blackout: 'event-teiden', visitor: 'event-raikyaku', phone: 'event-denwa', noise: 'event-butsuon' };
 const EVENT_SE = { blackout: null, visitor: 'tobira', phone: 'denwa', noise: 'butsuon' };
 const KANJI_MIN = { 0: '零', 15: '十五', 30: '三十', 45: '四十五' };
+// 証拠品カードの絵（作成済みの持ち物・凶器の絵）
+const ITEM_IMG = { okita: 'item-keys', sanjo: 'item-pen', kurokawa: 'item-stethoscope', mitsuko: 'item-pearl', hayama: 'item-notebook', makoto: 'item-handkerchief', kashiwagi: 'item-watch', shiraishi: 'item-glasses' };
+const WEAPON_IMG = { '燭台': 'weapon-candlestick', '置き時計': 'weapon-clock', '文鎮': 'weapon-paperweight', '灰皿': 'weapon-ashtray' };
+const cardImg = (cl) => cl.kind === 'weapon' ? WEAPON_IMG[S.c.crime.weaponShort] : cl.kind === 'item' ? ITEM_IMG[cl.owner] : null;
 
 const stage = document.getElementById('stage');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,7 +47,7 @@ const fresh = (keep = {}) => ({
   players: keep.players || [], wins: keep.wins || {}, online: [],
   c: null, seat: {}, who: {}, base: [], T: {}, said: {}, cur: 0, turn: 0, tStart: 0, got: {}, house: {},
   acts: {}, published: [], seen: {}, inquired: {}, concealed: false, searches: [],
-  exposed: [], usedConf: {}, usedAsk: {}, conf: null, ask: null, paused: 0, points: [], cpuLine: null,
+  exposed: [], exposedAt: {}, usedConf: {}, usedAsk: {}, conf: null, ask: null, paused: 0, points: [], cpuLine: null,
   votes: {}, ballots: [], shownBallots: 0, judge: null, deadline: 0, gogaiV: null,
 });
 const save = () => { if (SOLO) return; try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { } };
@@ -421,6 +425,18 @@ async function runFindings(my) {
     if (box) box.innerHTML = `<img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 24)} ${esc(FULL(ch))}<small>${esc(nameOf(ch))}</small></b><p id="repText"></p></div>`;
     const el = stage.querySelector('#repText');
     if (el) await sound.say(el, reportLine(ch), SHORT(ch));
+    // 凶器や落とし物を公開した人のあとに、証拠品カードを大きく出す
+    for (const id of (S.acts[ch]?.pub || [])) {
+      const cl = clueOf(id), img = cardImg(cl);
+      if (!img || my !== seq) continue;
+      const card = stage.querySelector('#evCard');
+      if (!card) continue;
+      card.innerHTML = `<div class="ecard"><small>証拠品　${esc(ROOM(cl.room))}</small><img src="img/${img}.jpg" alt=""><p>${esc(cl.text)}</p></div>`;
+      card.classList.add('show'); sound.se('kami-mekuru'); setTimeout(() => sound.se('hanko', 0.6), 350);
+      await wait(3600);
+      card.classList.remove('show');
+      await wait(500);
+    }
     await wait(700);
   }
   if (my !== seq) return;
@@ -538,7 +554,7 @@ function startConfront(ch, a) {
   S.usedConf[ch] = true;
   const res = confront(S.c, S.T, { clueId: a.clueId, person: a.person, time: t });
   S.conf = { by: ch, person: a.person, time: t, clueId: a.clueId, hit: res.hit, who: res.who, secret: res.secret };
-  if (res.hit) res.who.forEach((p) => { if (!S.exposed.includes(p)) S.exposed.push(p); });
+  if (res.hit) res.who.forEach((p) => { if (!S.exposed.includes(p)) { S.exposed.push(p); S.exposedAt = { ...(S.exposedAt || {}), [p]: S.cur }; } });
   pauseTimer();
   S.sub = 'confront'; seq++; save(); render(); pushAll();
   runConfront(seq);
@@ -704,6 +720,10 @@ function tick() {
   if (!S) return;
   const left = S.deadline ? S.deadline - Date.now() : null;
   const t = stage.querySelector('#timer'); if (t) t.textContent = left != null ? fmtSec(left) : '';
+  // 残り10秒：数字を大きくし、一秒ごとに針の音
+  const hurry = left != null && left > 0 && left <= 10000;
+  const tb = stage.querySelector('.tbox'); if (tb) tb.classList.toggle('hurry', hurry);
+  if (hurry) { const sec = Math.ceil(left / 1000); if (sec !== tick.last) { tick.last = sec; sound.se('hari', 0.45); } } else tick.last = null;
   if (S.deadline && left <= 0) {
     S.deadline = 0;
     if (S.phase === 'testimony' && S.sub === 'input') endInput();
@@ -730,6 +750,7 @@ function pushAll() {
     table: c ? c.cast.map((ch) => ({ id: ch, rows: TIMES.slice(0, c.nT).map((_, t) => saidAt(ch, t) ? { room: ROOM(S.T[ch][t].room), saw: S.T[ch][t].saw.map(SHORT) } : { room: '' }) })) : [],
     points: S.phase === 'tsuikyu' ? S.points.map((p) => p.text) : [],
     exposed: S.exposed,
+    summary: c ? summaries() : [],
     conf: S.conf ? { by: S.conf.by, person: S.conf.person, time: S.conf.time, hit: S.sub === 'confront-done' ? S.conf.hit : null } : null,
     ask: S.ask ? { by: S.ask.by, person: S.ask.person, text: S.ask.text, answer: S.ask.answer || '' } : null,
   };
@@ -737,9 +758,31 @@ function pushAll() {
   for (const p of S.players) if (!p.cpu) net.setPriv(p.uid, privFor(p.uid));
 }
 
+// 周ごとの「わかったこと」：食い違い・公開された手がかり・暴かれた秘密を3行まで
+function summaries() {
+  const out = [];
+  if (!S.c || S.cur < 1) return out;
+  const ks = findConflicts(cc());
+  const last = ['tsuikyu', 'discuss', 'vote', 'reveal', 'truth', 'will', 'secrets', 'result'].includes(S.phase) ? S.cur : S.cur - 1;
+  for (let t = 1; t <= last; t++) {
+    const lines = [];
+    const k = ks.filter((x) => x.time === t);
+    if (k.length) lines.push(`${k.length}件の食い違い（${[...new Set(k.flatMap((x) => x.people))].map(SHORT).join('・')}）`);
+    else lines.push('証言に食い違いはない');
+    const pubs = S.published.filter((x) => x.round === t).map((x) => clueOf(x.id));
+    const key = pubs.filter((cl) => ['weapon', 'item', 'flaw', 'clock', 'drag'].includes(cl.kind)).concat(pubs.filter((cl) => !['weapon', 'item', 'flaw', 'clock', 'drag'].includes(cl.kind)));
+    if (key[0]) lines.push(`${ROOM(key[0].room)}：${key[0].text}${pubs.length > 1 ? `（ほか${pubs.length - 1}件）` : ''}`);
+    else lines.push('公開された手がかりはない');
+    const ex = Object.entries(S.exposedAt || {}).filter(([, tt]) => tt === t).map(([p]) => SHORT(p));
+    if (ex.length) lines.push(`暴かれた秘密：${ex.join('・')}`);
+    out.push({ time: TIMES[t], lines });
+  }
+  return out;
+}
+
 function publicClue(id) {
   const cl = clueOf(id);
-  return { id, room: cl.room, kind: cl.kind, text: cl.text };
+  return { id, room: cl.room, kind: cl.kind, text: cl.text, img: cardImg(cl) || '' };
 }
 
 function secretFor(ch) {
@@ -980,6 +1023,7 @@ const VIEWS = {
     return `<div class="bp">${header(`${TIMES[S.cur]} までの捜査の結果`, '捜査の報告')}
       <div class="finds rep n${S.c.cast.length}">${rows}</div>
       <div class="dlg rep" id="repDlg"></div>
+      <div class="evcard" id="evCard"></div>
       ${phasebar(TIMES[S.cur], '<span class="hint">進行役のスマホで次へ（報告を飛ばせます）</span>')}</div>`;
   },
   event() {

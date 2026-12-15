@@ -194,3 +194,16 @@ p, li { text-wrap: pretty; }
 .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ev .tag, .tag { margin-left: 8px; font-size: 11px; border: 1px solid var(--ink); padding: 0 6px; white-space: nowrap; }
 [hidden] { display: none !important; }
+
+/* わかったこと・証拠 */
+.sumbox { border: 1.5px solid var(--ink); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.sline { display: grid; grid-template-columns: 48px 1fr; gap: 8px; font-size: 13px; line-height: 1.6; }
+.sline b { font-variant-numeric: tabular-nums; }
+.sline ul { margin: 0; padding-left: 1.1em; }
+.ecards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ecard { margin: 0; background: var(--paper2); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ecard img { width: 100%; aspect-ratio: 1; object-fit: cover; border: 1px solid var(--ink); }
+.ecard figcaption { font-size: 12px; line-height: 1.5; }
+.ecard small { display: block; color: var(--ink2); font-size: 11px; }
+.tabs .tab { font-size: 13px; }
+.tm.hurry { color: var(--ink); font-weight: 700; font-size: 16px; }

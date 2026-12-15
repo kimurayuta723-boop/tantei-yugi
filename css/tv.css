@@ -407,3 +407,16 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 #stage .will .culw p { margin: 8px 0 0; font-size: 32px; line-height: 1.6; font-weight: 600; min-height: 3.2em; }
 #stage .willrest { display: flex; flex-direction: column; gap: 14px; opacity: 0; transition: opacity 1s; }
 #stage .willrest.show { opacity: 1; }
+
+/* 証拠品カード */
+#stage .evcard { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(12,11,10,.78); opacity: 0; pointer-events: none; transition: opacity .3s; z-index: 6; }
+#stage .evcard.show { opacity: 1; }
+#stage .ecard { width: 620px; background: var(--paper); color: var(--ink); padding: 26px 30px 30px; display: flex; flex-direction: column; gap: 14px; transform: rotate(-2deg) scale(.9); transition: transform .35s cubic-bezier(.2,.9,.3,1.2); }
+#stage .evcard.show .ecard { transform: rotate(-2deg) scale(1); }
+#stage .ecard small { font-size: 22px; letter-spacing: .3em; color: var(--ink2); }
+#stage .ecard img { width: 100%; aspect-ratio: 1; object-fit: cover; border: 2px solid var(--ink); }
+#stage .ecard p { margin: 0; font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 32px; line-height: 1.5; }
+
+/* 残り10秒 */
+#stage .tbox.hurry b { font-size: 72px; animation: pulse 1s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
