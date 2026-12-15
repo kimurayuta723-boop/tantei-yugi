@@ -170,7 +170,7 @@ function hostControls() {
   let b = '';
   if (ph === 'lobby') b = '';
   else if (ph === 'result') b = '<button data-h="again">もう一度遊ぶ</button>';
-  else if (['truth', 'will', 'secrets', 'rules', 'meet', 'gogai', 'practice', 'check', 'findings', 'event', 'clock'].includes(ph) || (ph === 'reveal' && P.sub === 'done') || (ph === 'tsuikyu' && P.sub === 'confront-done')) b = '<button data-h="next">次へ</button>';
+  else if (['truth', 'will', 'secrets', 'rules', 'discover', 'meet', 'gogai', 'practice', 'check', 'findings', 'event', 'clock'].includes(ph) || (ph === 'reveal' && P.sub === 'done') || (ph === 'tsuikyu' && P.sub === 'confront-done')) b = '<button data-h="next">次へ</button>';
   else if (P.deadline) b = '<button data-h="extend" class="ghost">30秒延長</button><button data-h="skip">先へ進める</button>';
   hostbar.innerHTML = b ? `<div class="hb"><small>進行役</small>${b}</div>` : '';
   hostbar.querySelectorAll('[data-h]').forEach((el) => el.onclick = () => send({ k: 'host', cmd: el.dataset.h }));
@@ -229,6 +229,7 @@ const SCREENS = {
       <ol class="names">${names}</ol>${host}</main>`;
   },
   meet() { return `<main class="pad">${roleCard()}<p class="mu small">上のタブで「役と秘密」「本当の記録」をいつでも見られます。人に見られないように。</p></main>`; },
+  discover() { return `<main class="pad">${look('……誰かの叫び声がした。<br>テレビを見てください。')}</main>`; },
   rules() { return `<main class="pad">${look('テレビで、今夜のきまりを確かめてください。')}<p class="mu small">秘密の相手がいる人は、今のうちに目配せで口裏を合わせておきましょう。証言は一人ずつなので、相手の後なら合わせられます。</p></main>`; },
   gogai() { return SCREENS.meet(); },
   practice() {

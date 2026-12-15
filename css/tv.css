@@ -278,7 +278,7 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 #stage .clock .hand { transform: rotate(var(--from)); animation: hand 1.4s 1s forwards ease-in-out; }
 @keyframes hand { to { transform: rotate(var(--to)); } }
 #stage .clockL { width: 720px; }
-#stage .clockL .house { font-family: 'Shippori Mincho B1', serif; font-weight: 600; font-size: 30px; line-height: 1.8; opacity: 0; animation: appear .8s 2.8s forwards; border-top: 1px solid rgba(236,240,244,.35); padding-top: 20px; }
+#stage .clockL .house { font-family: 'Shippori Mincho B1', serif; font-weight: 600; font-size: 30px; line-height: 1.8; border-top: 1px solid rgba(236,240,244,.35); padding-top: 20px; min-height: 2em; }
 #stage .mini-st { margin-left: 8px; font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 16px; border: 2px solid var(--ink); padding: 0 4px; letter-spacing: .1em; }
 #stage .trace { margin-left: 10px; font-size: 16px; border: 1.5px solid currentColor; padding: 0 6px; letter-spacing: .08em; white-space: nowrap; }
 #stage .fr .trace { border-color: var(--line); }
@@ -357,3 +357,53 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 #stage .will .restw li { display: grid; grid-template-columns: 100px 1fr; gap: 12px; font-size: 18px; line-height: 1.5; opacity: .85; }
 #stage .will .restw .mk { color: var(--paper); }
 #stage [hidden] { display: none !important; }
+
+/* ===== 読み上げの追加 ===== */
+/* 第一発見者 */
+#stage .discW { overflow: hidden; }
+#stage .discbg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .28; filter: grayscale(1); }
+#stage .disc { position: absolute; left: 120px; right: 120px; bottom: 120px; display: flex; gap: 40px; align-items: flex-end; opacity: 0; transition: opacity 1.2s; }
+#stage .disc.show { opacity: 1; }
+#stage .disc img { width: 270px; height: 360px; object-fit: cover; border: 6px solid var(--paper); flex-shrink: 0; }
+#stage .disc small { font-size: 24px; letter-spacing: .3em; opacity: .7; }
+#stage .disc b { display: block; font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 40px; letter-spacing: .1em; margin: 6px 0 18px; }
+#stage .disc b span { font-family: 'BIZ UDPGothic', sans-serif; font-weight: 400; font-size: 26px; margin-left: 14px; opacity: .75; }
+#stage .disc .mk { color: var(--paper); }
+#stage .disc p { margin: 0; font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 58px; line-height: 1.5; letter-spacing: .06em; }
+#stage .disc.flash { animation: flash .9s; }
+@keyframes flash { 0% { filter: brightness(1); } 8% { filter: brightness(3.5); } 16% { filter: brightness(1); } 24% { filter: brightness(2.4); } 40% { filter: brightness(1); } }
+
+/* 号外の語り手 */
+#stage .nnarr { position: absolute; left: 0; right: 0; bottom: 0; height: 150px; background: #1b1a17; color: #e8e2d3; display: flex; align-items: center; padding: 0 70px; transition: opacity .8s, transform .8s; z-index: 4; }
+#stage .nnarr p { margin: 0; font-family: 'Shippori Mincho B1', serif; font-weight: 800; font-size: 40px; letter-spacing: .08em; }
+#stage .nnarr.gone { opacity: 0; transform: translateY(40px); pointer-events: none; }
+
+/* 顔合わせの名乗り */
+#stage .cards .card { transition: opacity .4s, transform .4s; }
+#stage .cards.intro .card { opacity: .35; }
+#stage .cards.intro .card.now { opacity: 1; transform: translateY(-10px); }
+#stage .dlg.meetd { height: 200px; top: 740px; left: 56px; width: 1808px; }
+#stage .dlg.meetd.n7, #stage .dlg.meetd.n8 { top: 650px; }
+#stage .dlg.meetd img { width: 120px; height: 160px; }
+#stage .dlg.meetd p { font-size: 34px; }
+
+/* 捜査の報告を一人ずつ */
+#stage .finds.rep { height: 560px; gap: 8px 40px; }
+#stage .fr { transition: opacity .4s; }
+#stage .fr.pending { opacity: .28; }
+#stage .fr.now { opacity: 1; box-shadow: inset 6px 0 0 var(--line); padding-left: 16px; }
+#stage .fr.done { opacity: .75; }
+#stage .finds.rep .fr img { width: 60px; height: 80px; }
+#stage .finds.rep .fr ul { font-size: 20px; }
+#stage .finds.rep .fr ul li:nth-child(n+3) { display: none; }
+#stage .dlg.rep { top: 742px; left: 56px; width: 1808px; height: 200px; }
+#stage .dlg.rep img { width: 120px; height: 160px; }
+#stage .dlg.rep p { font-size: 32px; }
+
+/* 遺言書を当主の声で */
+#stage .will .culw { display: flex; gap: 22px; align-items: flex-start; border-left: none; padding: 0; }
+#stage .will .culw img { width: 110px; height: 146px; object-fit: cover; border: 3px solid var(--paper); flex-shrink: 0; }
+#stage .will .culw small { font-family: 'BIZ UDPGothic', sans-serif; font-size: 20px; letter-spacing: .2em; opacity: .75; }
+#stage .will .culw p { margin: 8px 0 0; font-size: 32px; line-height: 1.6; font-weight: 600; min-height: 3.2em; }
+#stage .willrest { display: flex; flex-direction: column; gap: 14px; opacity: 0; transition: opacity 1s; }
+#stage .willrest.show { opacity: 1; }
