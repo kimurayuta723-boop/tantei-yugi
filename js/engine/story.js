@@ -1,6 +1,6 @@
 // 探偵遊戯 — 事件に合わせて文章を組み立てる（号外・独白・遺言書・中盤の出来事）
 import { CHARACTERS, ROOMS, MID_EVENTS } from './data.js';
-import { GOGAI, CONFESSIONS, WILL, ROOM_SHORT, NARRATION } from './texts.js';
+import { GOGAI, CONFESSIONS, WILL, ROOM_SHORT, NARRATION, TRICK_INFO } from './texts.js';
 
 const fill = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
 
@@ -41,4 +41,16 @@ export function testimonyLine(c, p, t, T = c.testimony) {
   const L = TESTIMONY_LINES[p], x = T[p][t];
   const names = x.saw.map((q) => CHARACTERS[q].short).join('・');
   return fill(L.head, { time: TIMES[t], room: ROOMS[x.room].name }) + (x.saw.length ? fill(L.with, { names }) : L.alone);
+}
+
+// 犯人の工作：犯人のスマホ（you・hint）と真相の場面（truth）に出す文
+const hm = (m) => `21:${String(m).padStart(2, '0')}`;
+export function trickInfo(c) {
+  const t = c.trick; if (!t || !TRICK_INFO[t.id]) return null;
+  const v = { culprit: CHARACTERS[c.culprit].short, real: hm(c.crime.minute) };
+  if (t.id === 'clock') { const m = c.clues.find((x) => x.kind === 'clock').minute; v.fake = hm(m); v.fakeSlot = TIMES[Math.floor(m / 15)]; }
+  if (t.id === 'swap') { v.victim = CHARACTERS[t.framed].short; v.mine = CHARACTERS[c.culprit].item; v.theirs = CHARACTERS[t.framed].item; }
+  if (t.id === 'move') { v.room = ROOMS[t.to].name; v.time = TIMES[t.toTime]; }
+  const T = TRICK_INFO[t.id];
+  return { name: t.name, you: fill(T.you, v), hint: fill(T.hint, v), truth: fill(T.truth, v) };
 }

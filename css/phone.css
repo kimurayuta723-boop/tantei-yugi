@@ -207,3 +207,14 @@ p, li { text-wrap: pretty; }
 .ecard small { display: block; color: var(--ink2); font-size: 11px; }
 .tabs .tab { font-size: 13px; }
 .tm.hurry { color: var(--ink); font-weight: 700; font-size: 16px; }
+
+/* 2026-12-15 議論まわりの修正 */
+.st.told { border-style: dashed; }
+.showsw { display: block; margin: 8px 16px 0 auto; background: none; border: 1px solid currentColor; border-radius: 4px; padding: 6px 12px; font: inherit; font-size: 13px; color: inherit; opacity: .8; }
+.trickbox { border-left: 3px solid currentColor; }
+.center { text-align: center; }
+#readyGo { margin-top: 20px; }
+.mt .sk { display: block; font-size: 10px; border: 1px dashed currentColor; padding: 0 3px; margin-top: 2px; width: fit-content; }
+.tricks { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.tricks li { border-top: 1px solid rgba(31,29,26,.2); padding-top: 12px; }
+.tricks li b { display: block; margin-bottom: 4px; }

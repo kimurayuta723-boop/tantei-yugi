@@ -420,3 +420,17 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 /* 残り10秒 */
 #stage .tbox.hurry b { font-size: 72px; animation: pulse 1s infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+
+/* 2026-12-15 議論まわりの修正 */
+#stage .st.told { border-style: dashed; }
+#stage .ng.solved { border-color: rgba(176, 58, 46, .35); color: inherit; opacity: .55; }
+#stage .ctext .trk { margin-top: 22px; padding-top: 16px; border-top: 1px solid rgba(236,240,244,.3); font-size: 26px; line-height: 1.8; }
+#stage .runoff { position: absolute; left: 0; right: 0; top: 250px; display: flex; justify-content: center; gap: 80px; list-style: none; margin: 0; padding: 0; }
+#stage .runoff li { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 260px; }
+#stage .runoff img { width: 240px; height: 320px; object-fit: cover; }
+#stage .runoff b { font-size: 34px; letter-spacing: .08em; }
+#stage .runoff small { font-size: 20px; opacity: .75; }
+#stage .runoff .n { font-family: 'Shippori Mincho B1', serif; font-size: 30px; }
+#stage .runoff-note { position: absolute; left: 0; right: 0; top: 820px; text-align: center; font-size: 28px; line-height: 1.8; letter-spacing: .06em; }
+#stage .mini-sk { display: inline-block; margin-left: 8px; font-size: 15px; padding: 0 6px; border: 1px dashed currentColor; letter-spacing: .04em; vertical-align: middle; }
+#stage .cf-reject .stake { margin-top: 14px; font-size: 26px; }

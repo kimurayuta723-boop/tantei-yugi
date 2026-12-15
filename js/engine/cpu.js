@@ -50,9 +50,9 @@ export function resolveAction(c, mind, action, rng) {
   if (action.kind === 'search') findings = searchRoom(c, action.room, { afterBlackout: !!c.blackoutDone, upto: c.upto ?? 99 });
   if (action.kind === 'inquire') {
     const r = inquire(c, action.person, action.time);
-    const claimed = c.testimony[action.person][action.time].room;
-    if (r.room !== claimed) mind.sus[action.person] = (mind.sus[action.person] || 0) + (action.time === c.crime.time ? 6 : 3);
-    if (r.room === c.crime.room) mind.sus[action.person] = (mind.sus[action.person] || 0) + 8;
+    const claimed = c.testimony[action.person][action.time].saw;
+    const same = JSON.stringify([...r.saw].sort()) === JSON.stringify([...claimed].sort());
+    if (!same) mind.sus[action.person] = (mind.sus[action.person] || 0) + (action.time === c.crime.time ? 4 : 2);
     return { public: [] };
   }
   const talk = CHARACTERS[mind.me].talk;

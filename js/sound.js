@@ -51,7 +51,9 @@ class Sound {
   // 文字送り。音が無効でも文字は出す
   async say(el, text, who = '語り', opt = {}) {
     if (!this.on) { el.textContent = text; return; }
-    return this.koe.say(el, text, who, { gakki: 'piano', speed: 45, ...opt });
+    // 文字送りは、離れて見るテレビに合わせて 1.75 倍ゆっくり（標準 1字 0.08秒）
+    const speed = Math.round((opt.speed ?? 45) * 1.75);
+    return this.koe.say(el, text, who, { gakki: 'piano', ...opt, speed });
   }
   stopSay() { this.koe.stop(); }
 }
