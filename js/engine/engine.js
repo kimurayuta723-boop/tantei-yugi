@@ -47,7 +47,10 @@ export function generateCase({ players = 8, difficulty = 'normal', seed = Date.n
   const base = makeRng(seed);
   for (let attempt = 0; attempt < maxTries; attempt++) {
     const s = (seed + attempt * 7919) >>> 0;
-    const c = tryGenerate({ players, difficulty, rng: makeRng(s), cpuCulpritAllowed, cpuIds, practice });
+    // 事件の型：二人の落とし物／身代わり二人／凶器の目撃（やさしいは目撃の型を使わない）
+    const types = difficulty === 'easy' ? ['two', 'two', 'double'] : ['two', 'two', 'double', 'witness', 'witness'];
+    const caseType = types[(s >>> 3) % types.length];
+    const c = tryGenerate({ players, difficulty, rng: makeRng(s), cpuCulpritAllowed, cpuIds, practice, caseType });
     if (!c) continue;
     c.seed = s;
     c.attempts = attempt + 1;
@@ -58,7 +61,7 @@ export function generateCase({ players = 8, difficulty = 'normal', seed = Date.n
   return null;
 }
 
-function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, practice = true }) {
+function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, practice = true, caseType = 'two' }) {
   const D = DIFFICULTY[difficulty];
   const nT = D.times;
   const H = jitterHabits(rng);
@@ -154,13 +157,32 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
     }
   }
   if (!decoy) decoy = rng.pick(innocents);
+  const decoys = [decoy];
+  // 身代わり二人の型：もう一人、犯行の時刻に居場所を偽る秘密を持つ無実の人を置く
+  if (caseType === 'double') {
+    let d2 = null;
+    if (D.secrets) {
+      const cand = Object.keys(secrets).filter((c) => isInn(c) && c !== decoy && secrets[c].partner !== decoy && !secrets[c].partner && secrets[c].lieKind === 'location' && secrets[c].room !== crimeRoom);
+      for (const c of rng.shuffle(cand)) {
+        const old = secrets[c].time;
+        if (old === crimeTime || paths[c][crimeTime] == null) { paths[c][old] = null; paths[c][crimeTime] = secrets[c].room; secrets[c].time = crimeTime; d2 = c; break; }
+      }
+    } else d2 = rng.pick(innocents.filter((c) => c !== decoy && c !== accomplice));
+    if (!d2) return null;
+    decoys.push(d2);
+  }
 
-  // 3b. 惑わしの落とし物：身代わり役が、犯行とは別の時刻に現場へ立ち寄っていたことにする
+  // 3b. 惑わしの落とし物：身代わり役が、犯行より前の時刻に現場へ立ち寄っていたことにする
+  // （現場を調べたとき、最初から落とし物が複数並ぶように）
+  const visits = {};
   let decoyVisit = null;
   if (D.decoyVisit) {
-    // 犯行より前の時刻に立ち寄らせる（現場を調べたとき、最初から落とし物が二人分並ぶように）
-    const slots = [...Array(nT).keys()].filter((t) => t < crimeTime && paths[decoy][t] == null);
-    if (slots.length) { decoyVisit = rng.pick(slots); paths[decoy][decoyVisit] = crimeRoom; }
+    for (const d of decoys) {
+      const slots = [...Array(nT).keys()].filter((t) => t < crimeTime && paths[d][t] == null);
+      if (!slots.length) return null;
+      visits[d] = rng.pick(slots); paths[d][visits[d]] = crimeRoom;
+    }
+    decoyVisit = visits[decoy];
   }
 
   // 4. 残りの道を習慣で埋める（犯行の時刻の現場には犯人しかいない）
@@ -172,6 +194,8 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
     }
   }
   if (cast.some((c) => c !== culprit && paths[c][crimeTime] === crimeRoom)) return null;
+  // 凶器の目撃の型：凶器を隠した時刻、その部屋に無実の人が一人以上いる（犯人を見ている）
+  if (caseType === 'witness' && !cast.some((c) => c !== culprit && paths[c][crimeTime + 1] === hideRoom)) return null;
 
   // 5. 本当の記録（同じ部屋にいた人）
   const records = {};
@@ -182,11 +206,12 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
   // 6. 手がかり
   const clues = [];
   const add = (o) => clues.push({ id: `c${clues.length + 1}`, ...o });
-  add({ room: crimeRoom, kind: 'item', owner: culprit, text: itemText(culprit), points: culprit, time: crimeTime });
+  // 凶器の目撃の型では、犯人は現場に何も落としていない
+  if (caseType !== 'witness') add({ room: crimeRoom, kind: 'item', owner: culprit, text: itemText(culprit), points: culprit, time: crimeTime });
   const weaponRoom = hideRoom;
   // 凶器には持ち主の痕跡を残さない（名前が出ると、見つけた時点で決着してしまう）。見つかった部屋と時刻で絞る
   add({ room: weaponRoom, kind: 'weapon', owner: culprit, text: weaponText(crime.weapon, crimeTime + 1), points: culprit, time: crimeTime + 1 });
-  if (decoyVisit != null) add({ room: crimeRoom, kind: 'item', owner: decoy, text: itemText(decoy), points: `visit:${decoy}`, time: decoyVisit });
+  for (const d of decoys) if (visits[d] != null) add({ room: crimeRoom, kind: 'item', owner: d, text: itemText(d), points: `visit:${d}`, time: visits[d] });
   add({ room: 'hall', kind: 'clock', text: `大時計が ${fmtMinute(minute)} で止まっている`, minute, time: crimeTime });
   for (const c of Object.keys(secrets)) {
     const s = secrets[c];
@@ -213,7 +238,7 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
   // 外部犯ではない証拠（固定）
   add({ room: 'greenhouse', kind: 'fixed', text: '外への扉は内側から閂がかかり、扉の外の泥に足跡はない' });
 
-  const c = { difficulty, players, cast, absent, culprit, accomplice, decoy, crime, hideRoom, paths, records, secrets, clues, trick: null, nT,
+  const c = { difficulty, players, cast, absent, culprit, accomplice, decoy, decoys, caseType, crime, hideRoom, paths, records, secrets, clues, trick: null, nT,
               habits: H, motives, motive: motives[culprit], motiveName: MOTIVES[culprit][motives[culprit]] };
   c.clues.forEach((cl) => { if (cl.kind === 'footprints') cl.text = footText(cl); });
 
@@ -306,7 +331,8 @@ const footText = (cl) => (cl.range[0] === cl.range[1] ? `足跡は ${cl.count} �
 function applyTrick(c, rng, forced = null) {
   const options = TRICKS.map((t) => t.id).filter((id) => {
     if (id === 'witness') return false;   // 人が遊ぶと成り立たないので使わない
-    if (id === 'move') return moveTarget(c) != null;
+    if (id === 'move') return c.caseType !== 'witness' && moveTarget(c) != null;
+    if (id === 'swap') return c.clues.some((x) => x.kind === 'item' && x.owner === c.culprit);
     return true;
   });
   const id = forced ? forced.id : rng.pick(options);
@@ -320,7 +346,9 @@ function applyTrick(c, rng, forced = null) {
     c.clues.push({ id: `c${c.clues.length + 1}`, room: 'hall', kind: 'flaw', trick: id, text: t.flaw, time: c.nT - 1 });
   } else if (id === 'swap') {
     const item = c.clues.find((x) => x.kind === 'item' && x.owner === c.culprit);
-    const victim = forced?.victim || (c.decoy !== c.culprit ? c.decoy : c.cast.find((x) => x !== c.culprit));
+    // 罪を着せる相手は、現場に落とし物のない人から（同じ品が二つ並ばないように）
+    const pool = c.cast.filter((x) => x !== c.culprit && x !== c.accomplice && !(c.decoys || [c.decoy]).includes(x));
+    const victim = forced?.victim || rng.pick(pool.length ? pool : c.cast.filter((x) => x !== c.culprit));
     item.owner = victim; item.points = victim; item.tampered = true;
     item.text = itemText(victim);
     c.clues.push({ id: `c${c.clues.length + 1}`, room: c.crime.room, kind: 'flaw', trick: id, text: `${CHARACTERS[victim].short}の${CHARACTERS[victim].item}だけが乾いている。ほかの物は窓からの吹き込みで湿っている`, time: c.nT - 1 });
@@ -349,10 +377,12 @@ export function trickOptions(c, rng) {
   const key = (t) => t.id === 'swap' ? `swap:${t.framed}` : t.id;
   const out = [{ key: key(c.trick), clues: c.clues, trick: c.trick }];
   const specs = [];
-  if (moveTarget(c)) specs.push({ id: 'move' });
+  if (c.caseType !== 'witness' && moveTarget(c)) specs.push({ id: 'move' });
   specs.push({ id: 'clock' }, { id: 'wipe' });
-  const victims = rng.shuffle(c.cast.filter((x) => x !== c.culprit && x !== c.accomplice));
-  victims.slice(0, 2).forEach((v) => specs.push({ id: 'swap', victim: v }));
+  if (c.preTrick.some((x) => x.kind === 'item' && x.owner === c.culprit)) {
+    const victims = rng.shuffle(c.cast.filter((x) => x !== c.culprit && x !== c.accomplice && !(c.decoys || []).includes(x)));
+    victims.slice(0, 2).forEach((v) => specs.push({ id: 'swap', victim: v }));
+  }
   for (const sp of rng.shuffle(specs)) {
     if (out.length >= 3) break;
     const v = { ...c, clues: JSON.parse(JSON.stringify(c.preTrick)), trick: null };
@@ -608,7 +638,9 @@ export function judgeGame(c, votes, { exposed = [], objections = [], T = c.testi
     let secret = null;
     // 正直に証言した人は、秘密を自分から話したことになる（判子は「打ち明けた」）
     if (c.secrets[p]) secret = exposed.includes(p) ? 'exposed' : isLie(c, T, p, c.secrets[p].time) ? 'kept' : 'told';
-    result[p] = { side, win, secret };
+    // 完勝：陣営が勝ち、秘密も守った（秘密のないやさしい事件では、勝ちがそのまま完勝）
+    const tier = !win ? 'lose' : (!c.secrets[p] || secret === 'kept') ? 'perfect' : 'win';
+    result[p] = { side, win, secret, tier };
   }
   const used = new Set(), objected = [];
   for (const o of objections) {

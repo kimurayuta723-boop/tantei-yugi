@@ -8,7 +8,7 @@ class Sound {
   constructor() {
     this.on = false; this.cur = null; this.curName = null; this.rain = null;
     this.koe = new window.Koe(); this.koe.setVolume(0.35);
-    this.vol = { bgm: 0.45, se: 0.8 };
+    this.vol = { bgm: 0.28, se: 0.8 };   // BGM は声（文字送りの音）と効果音の邪魔をしない大きさに
   }
   unlock() {
     this.on = true;

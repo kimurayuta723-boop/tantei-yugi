@@ -6,6 +6,8 @@ export const SHORT = (id) => CHARACTERS[id]?.short ?? '';
 export const FULL = (id) => CHARACTERS[id]?.name ?? '';
 export const ROLE = (id) => CHARACTERS[id]?.role ?? '';
 export const ROOM = (r) => ROOMS[r]?.name ?? '';
+// 行動表のマスに入れる短い部屋名（「当主の寝室」だけ長いので「寝室」に）
+export const RS = (r) => r === 'bedroom' ? '寝室' : ROOM(r);
 export const portrait = (id) => `img/p-${id}.jpg`;
 export { TIMES };
 

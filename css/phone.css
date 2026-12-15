@@ -227,3 +227,4 @@ p, li { text-wrap: pretty; }
 .pbook p { margin: 2px 0 0; font-size: 13px; line-height: 1.6; } .pbook p span { display: inline-block; width: 5.5em; opacity: .65; font-size: 11px; letter-spacing: .08em; }
 .script .say { font-size: 20px; line-height: 1.9; }
 #introGo { margin-top: 16px; }
+li, span, td, dd, button { word-break: auto-phrase; }

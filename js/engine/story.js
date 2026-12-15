@@ -73,27 +73,40 @@ export function sequel(c, judge, exposed = []) {
   };
 }
 
-// 推理の筋（答え合わせの三行）。published: [{id, by}]
+// 推理の筋（答え合わせの三〜四行）。事件の型に合わせて組み立てる。published: [{id, by}]
 export function reasoning(c, published = []) {
   const R = (r) => ROOMS[r].name, N = (p) => CHARACTERS[p].short;
-  const by = (cl) => { const x = cl && published.find((q) => q.id === cl.id); return x ? `（公開したのは${N(x.by)}）` : '（誰も公開しなかった）'; };
-  const items = c.clues.filter((x) => x.kind === 'item' && (x.room === c.crime.room || x.owner === c.culprit));
+  const by = (cls) => {
+    const hit = cls.filter(Boolean).map((cl) => published.find((q) => q.id === cl.id)).filter(Boolean);
+    return hit.length ? `（公開したのは${[...new Set(hit.map((x) => N(x.by)))].join('・')}）` : '（誰も公開しなかった）';
+  };
   const out = [];
-  const owners = items.map((x) => N(x.owner));
+  const scene = c.clues.filter((x) => x.kind === 'item' && x.room === c.crime.room);
+  const decoys = c.decoys || [c.decoy];
   const swap = c.trick && c.trick.id === 'swap';
-  out.push(`現場の${R(c.crime.room)}に、${owners.join('と')}の落とし物。` + (swap ? `だが${N(c.trick.framed)}の${CHARACTERS[c.trick.framed].item}だけが乾いていた。${N(c.culprit)}のすり替えだった。` : '') + by(items[0]));
-  const dv = c.clues.find((x) => x.kind === 'item' && String(x.points).startsWith('visit:'));
-  const ds = c.secrets[c.decoy];
-  let l2 = dv ? `${N(c.decoy)}の落とし物は、${TIMES[dv.time]} に立ち寄ったときのもの。` : '';
-  if (ds && ds.time === c.crime.time) {
-    const tr = c.clues.find((x) => x.kind === 'secret' && (x.owner === c.decoy || x.partner === c.decoy));
-    l2 += `${TIMES[ds.time]} に居場所を偽ったのは「${SECRETS.find((s) => s.id === ds.id).name}」を隠すためで、事件とは関係がなかった。` + by(tr);
+  // 一行目：現場の落とし物
+  if (c.caseType === 'witness') {
+    out.push(`現場の${R(c.crime.room)}に落ちていたのは${scene.map((x) => N(x.owner)).join('と')}の物だけ。犯人は、現場に何も落としていなかった。` + by(scene));
+  } else {
+    out.push(`現場の${R(c.crime.room)}に、${scene.map((x) => N(x.owner)).join('と')}の落とし物。` + (swap ? `だが${N(c.trick.framed)}の${CHARACTERS[c.trick.framed].item}だけが乾いていた。${N(c.culprit)}のすり替えだった。` : '') + by(scene));
   }
-  if (l2) out.push(l2);
+  // 二行目：身代わりの落とし物と嘘
+  const dl = decoys.map((d) => {
+    const it = c.clues.find((x) => x.kind === 'item' && x.owner === d && String(x.points).startsWith('visit:'));
+    const ds = c.secrets[d];
+    const tr = c.clues.find((x) => x.kind === 'secret' && (x.owner === d || x.partner === d));
+    let t = it ? `${N(d)}の落とし物は ${TIMES[it.time]} に立ち寄ったときのもの。` : '';
+    if (ds && ds.time === c.crime.time) t += `${TIMES[ds.time]} に居場所を偽ったのは「${SECRETS.find((x) => x.id === ds.id).name}」を隠すためだった。` + by([tr]);
+    return t;
+  }).filter(Boolean);
+  if (dl.length) out.push(dl.join(''));
+  // 三行目：凶器と、その時刻その部屋にいた人
   const w = c.clues.find((x) => x.kind === 'weapon');
   if (w) {
     const there = c.cast.filter((p) => c.paths[p][w.time] === w.room);
-    out.push(`凶器の${c.crime.weaponShort}は${R(w.room)}に ${TIMES[w.time]} ごろ。その時刻${R(w.room)}にいたのは${there.map(N).join('・')}。` + by(w));
+    const wit = there.filter((p) => p !== c.culprit);
+    out.push(`凶器の${c.crime.weaponShort}は${R(w.room)}に ${TIMES[w.time]} ごろ。その時刻${R(w.room)}にいたのは${there.map(N).join('・')}。`
+      + (c.caseType === 'witness' && wit.length ? `${wit.map(N).join('・')}は、そこで${N(c.culprit)}を見ていた。` : '') + by([w]));
   }
   return out;
 }

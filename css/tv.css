@@ -479,3 +479,18 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 #stage .whybox { top: 752px; }
 #stage .dlg.meetd, #stage .dlg.meetd.n7, #stage .dlg.meetd.n8 { top: 650px; height: auto; min-height: 230px; padding-bottom: 20px; }
 #stage .dlg.meetd > div { gap: 6px; }
+#stage .core { position: absolute; left: 56px; top: 190px; width: 1100px; margin: 0; font-size: 34px; letter-spacing: .06em; font-family: 'Shippori Mincho B1', serif; }
+#stage .core b { border-bottom: 3px solid var(--red); }
+#stage .rulesheet .pf, #stage .wl .pf { font-weight: 800; }
+#stage .rules { top: 262px; gap: 14px; }
+/* 7〜8人の捜査の報告：一人あたりの行を一行に収める（全文は「公開された手がかり」で読める） */
+#stage .finds.n7 .fr ul li, #stage .finds.n8 .fr ul li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#stage .finds.n7 .fr ul, #stage .finds.n8 .fr ul { font-size: 20px; line-height: 1.4; }
+/* 最後の行に一文字だけ落ちないように */
+#stage span, #stage td, #stage dd, #stage b { text-wrap: pretty; }
+#stage .finds { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+#stage .fr { min-width: 0; }
+#stage .fr ul { min-width: 0; }
+#stage .fr ul li .trace { margin: 0 8px 0 0; }
+/* 一覧や札の文も、文節の切れ目で折り返す（「た」「体）」だけが次の行に落ちないように） */
+#stage li, #stage span, #stage td, #stage dd { word-break: auto-phrase; }

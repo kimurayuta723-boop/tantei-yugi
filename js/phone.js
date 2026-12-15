@@ -238,8 +238,8 @@ function nowLine() {
     case 'rules': return 'テレビで今夜のきまりを確かめる';
     case 'discover': case 'gogai': case 'event': case 'reveal': case 'truth': case 'will': case 'secrets': return 'テレビを見る';
     case 'practice': return '読み上げを聞いて、矛盾の見つけ方を覚える';
-    case 'clock': return 'テレビの時計を見る。次は一人ずつ証言';
-    case 'testimony': return V.myTurn && !V.sent ? 'この時刻にいた部屋と、見た人を選んで送る（嘘でもよい）' : '読み上げを聞き、ほかの人の話と食い違うところを探す';
+    case 'clock': return 'テレビの時計を見る。次は全員同時に証言を書く';
+    case 'testimony': return V.myTurn && !V.sent ? 'この時刻にいた部屋と、見た人を選んで送る（全員同時。嘘でもよい）' : V.myTurn ? 'ほかの人が送るのを待つ' : '読み上げを聞き、ほかの人の話と食い違うところを探す';
     case 'check': return '赤丸の食い違いを確かめる';
     case 'investigate': {
       const a = V.act;
@@ -330,7 +330,7 @@ const SCREENS = {
   answer() { return `<main class="pad">${look('テレビで、この夜に本当に起きたことを確かめてください。')}</main>`; },
   sequel() { return `<main class="pad">${look('翌朝の新聞が届きました。テレビを見てください。')}</main>`; },
   discover() { return `<main class="pad">${look('……誰かの叫び声がした。<br>テレビを見てください。')}</main>`; },
-  rules() { return `<main class="pad">${look('テレビで、今夜のきまりを確かめてください。')}<p class="mu small">秘密の相手がいる人は、今のうちに目配せで口裏を合わせておきましょう。証言は一人ずつなので、相手の後なら合わせられます。</p></main>`; },
+  rules() { return `<main class="pad">${look('テレビで、今夜のきまりを確かめてください。')}<p class="mu small">秘密の相手がいる人は、今のうちに目配せで口裏を合わせておきましょう。証言は全員が同時に書くので、あとから相手に合わせることはできません。</p></main>`; },
   gogai() { return SCREENS.meet(); },
   practice() {
     return `<main class="pad">${head('練習の回　21:00', '')}
@@ -340,12 +340,10 @@ const SCREENS = {
   clock() { return `<main class="pad">${look(`時計が ${T(P.cur)} へ進みました。<br>証言の順：${P.order.map((x) => esc(SHORT(x))).join('・')}`)}${summaryBox()}</main>`; },
   testimony() {
     if (V.myTurn && !V.sent) return testimonyForm();
-    if (V.myTurn && V.sent) return `<main class="pad">${head('申告しました')}${look('まもなく、テレビで読み上げられます。')}${miniTable(P.cur)}</main>`;
+    if (V.myTurn && V.sent) return `<main class="pad">${head('申告しました')}${look('全員がそろうか時間が来ると、テレビが順番に読み上げます。')}${miniTable(P.cur)}</main>`;
     const who = P.turn;
-    const pos = P.order.indexOf(me()), now = P.order.indexOf(who);
-    const wait = pos > now ? `あなたの番まで、あと ${pos - now} 人` : 'あなたはもう証言しました';
     return `<main class="pad">${head(`${T(P.cur)} の証言`, '')}
-      <p class="nowsay">証言中：<b>${mark(who, 16)} ${esc(SHORT(who))}</b>　<span class="mu small">${wait}</span></p>
+      <p class="nowsay">読み上げ中：<b>${mark(who, 16)} ${esc(SHORT(who))}</b></p>
       ${miniTable(P.cur)}</main>`;
   },
   check() { return `<main class="pad">${head(`${T(P.cur)} の証言が出そろった`, '')}${miniTable(P.cur)}</main>`; },
@@ -379,7 +377,8 @@ const SCREENS = {
     const r = V.result; if (!r) return look('結果を待っています。');
     const st = r.secret === 'kept' ? '<span class="st keep">秘密を守った</span>' : r.secret === 'exposed' ? '<span class="st exp">醜聞</span>' : r.secret === 'told' ? '<span class="st told">打ち明けた</span>' : '';
     return `<main class="pad">${head('結果', '')}
-      <section class="res ${r.win ? 'win' : ''}"><p class="kick">${SIDE_NAME[r.side]}</p><h3>${r.win ? '勝ち' : '負け'}</h3>${st}</section>
+      <section class="res ${r.win ? 'win' : ''}"><p class="kick">${SIDE_NAME[r.side]}</p><h3>${r.tier === 'perfect' ? '完勝' : r.win ? '勝ち' : '負け'}</h3>${st}
+        ${r.win && r.tier !== 'perfect' && r.secret ? '<p class="small">秘密も守り切れば、完勝でした。</p>' : ''}</section>
       <section class="box"><p class="kick">見落とした瞬間</p><p>${esc(V.hind || '')}</p></section>
       <p class="mu small">犯人は ${esc(FULL(V.culprit))} でした。</p></main>`;
   },
@@ -388,18 +387,19 @@ const SCREENS = {
 /* ---------- 証言の入力（その時刻だけ。じっくり60秒・さくさく20秒） ---------- */
 function testimonyForm() {
   const key = `${P.cur}-${P.turn}`;   // 延長で締め切りが変わっても、入力中の内容を消さない
-  if (ui.rowFor !== key) { ui.row = JSON.parse(JSON.stringify(V.trueRow || { room: 'hall', saw: [] })); ui.rowFor = key; }
+  const sec = V.secret && V.secret.time === T(P.cur);
+  // 秘密の時刻は空欄から。嘘をつくか、本当のことを言うかを自分で選ぶ
+  if (ui.rowFor !== key) { ui.row = sec ? { room: null, saw: [] } : JSON.parse(JSON.stringify(V.trueRow || { room: 'hall', saw: [] })); ui.rowFor = key; }
   const others = cast().filter((x) => x.id !== me());
   const row = ui.row;
   const rooms = ALL_ROOMS.map((r) => `<button class="chip ${row.room === r ? 'on' : ''}" data-room="${r}">${ROOM(r)}</button>`).join('');
   const ppl = others.map((x) => `<button class="chip p ${row.saw.includes(x.id) ? 'on' : ''}" data-saw="${x.id}">${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
-  const sec = V.secret && V.secret.time === T(P.cur);
-  return `<main class="pad">${head(`あなたの番　${T(P.cur)}`)}
-    ${sec ? `<p class="warnbox">${T(P.cur)} は、あなたの秘密の時刻です。嘘のつき方の例：${esc(V.secret.cover)}</p>` : '<p class="small">最初は本当の記録のとおりに入っています。嘘をつくなら変えてください。時間内に送らなくても、この画面に入っている内容が使われます。</p>'}
+  return `<main class="pad">${head(`証言　${T(P.cur)}`)}
+    ${sec ? `<p class="warnbox">${T(P.cur)} は、あなたの秘密の時刻です。部屋も見た人も空欄から選んでください。本当のことを言えば疑いは減りますが、秘密は守れず「完勝」はなくなります。嘘のつき方の例：${esc(V.secret.cover)}</p>` : '<p class="small">最初は本当の記録のとおりに入っています。嘘をつくなら変えてください。時間内に送らなくても、この画面に入っている内容が使われます。</p>'}
     <section class="tb"><p class="lab">いた部屋</p><div class="chips">${rooms}</div>
       <p class="lab">見た人（誰も選ばなければ「一人だった」）</p><div class="chips">${ppl}</div></section>
-    <p class="small sum">${T(P.cur)}　${ROOM(row.room)}・${row.saw.length ? row.saw.map(SHORT).join('・') + 'と一緒' : '一人'}</p>
-    <button class="go" id="tsend">この内容で申告する</button>
+    <p class="small sum">${row.room ? `${T(P.cur)}　${ROOM(row.room)}・${row.saw.length ? row.saw.map(SHORT).join('・') + 'と一緒' : '一人'}` : 'まだ部屋を選んでいません'}</p>
+    <button class="go" id="tsend" ${row.room ? '' : 'disabled'}>この内容で申告する</button>
     <details class="peek"><summary>ここまでの証言を見る</summary>${miniTable(P.cur)}</details></main>`;
 }
 
@@ -511,12 +511,12 @@ function tsuikyu() {
       <button class="link" data-mode2="">やめる</button></main>`;
   }
   return `<main class="pad">${head(`${T(P.cur)} の追及`)}
-    ${summaryBox(true)}
-    <section class="box"><p class="kick">論点</p><ol class="pts">${pts || '<li class="mu">目立った食い違いはない</li>'}</ol></section>
+    <p class="small">顔を上げて、テレビの論点について話してください。スマホでするのは、突き付けと「終えてよい」だけです。</p>
     <div class="acts">
       ${P.secrets ? `<button class="go" data-mode2="confront" ${V.usedConf ? 'disabled' : ''}>${V.usedConf ? '突き付けは使った' : '突き付ける'}</button>` : ''}
     </div>
-    ${miniTable(P.cur)}${V.ready ? '<p class="mu small center">「終えてよい」を押しました。全員がそろうと次へ進みます。</p>' : '<button class="go ghostb" id="readyGo">話し合いを終えてよい</button>'}</main>`;
+${V.ready ? '<p class="mu small center">「終えてよい」を押しました。全員がそろうと次へ進みます。</p>' : '<button class="go ghostb" id="readyGo">話し合いを終えてよい</button>'}
+    <details class="peek"><summary>論点と行動表を見る</summary>${summaryBox(true)}<ol class="pts">${pts || '<li class="mu">目立った食い違いはない</li>'}</ol>${miniTable(P.cur)}</details></main>`;
 }
 
 /* ================= 操作 ================= */

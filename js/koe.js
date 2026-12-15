@@ -74,16 +74,24 @@ class Koe {
   async say(el, text, hito, { gakki = 'piano', speed = 55, every = 1 } = {}) {
     this.start(); if (this.ctx.state === 'suspended') await this.ctx.resume();
     const id = this.run = Symbol();
+    // 最初に全文を見えない状態で並べてから、一文字ずつ見せる（途中で改行の位置が変わって文字が跳ねないように）
+    const chars = [...text];
     el.textContent = '';
-    let n = 0;
-    for (const ch of text) {
-      if (this.run !== id) return;
-      el.textContent += ch;
+    const shown = document.createElement('span'), rest = document.createElement('span');
+    rest.style.visibility = 'hidden'; rest.textContent = text;
+    el.append(shown, rest);
+    let n = 0, i = 0;
+    for (const ch of chars) {
+      if (this.run !== id) return;   // 別の読み上げに替わったときは、そのまま止める
+      i++;
+      shown.textContent += ch;
+      rest.textContent = chars.slice(i).join('');
       const quiet = /[\s、。，．！？!?…ー「」『』（）・]/.test(ch);
       if (!quiet && n++ % every === 0) this.hit(gakki, this.note(hito));
       const wait = /[。！？!?]/.test(ch) ? speed * 6 : /[、…]/.test(ch) ? speed * 3 : speed;
       await new Promise(r => setTimeout(r, wait));
     }
+    el.textContent = text;
   }
   stop() { this.run = null; }
   setVolume(v) { this.vol = v; if (this.out) this.out.gain.value = v; }

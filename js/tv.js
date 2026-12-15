@@ -3,7 +3,7 @@
 // 真相はネット上には置かない。読み込み直しに備えて、この端末の中（localStorage）にだけ控えを残す。
 //
 // 流れ（2回目の実装）：顔合わせ → 遊び方 → 号外 → 練習（21:00）
-//   → 時刻ごとに［時計 → 一人ずつ証言 → 赤丸 → その時刻までの捜査 → 報告 →（出来事）→ 追及（論点・突き付け）］
+//   → 時刻ごとに［時計 → 全員同時に証言を書き、順に読み上げ → 赤丸 → その時刻までの捜査 → 報告 →（出来事）→ 追及（論点・突き付け）］
 //   → 最後の話し合い → 評決 → 開票 → 真相 → 遺言書 → 守り切った秘密 → 結果
 import { createNet, isLocal } from './net.js';
 import { generateCase, findConflicts, searchRoom, inquire, judgeGame, hindsight, revealOrder, recordSheet, makeRng,
@@ -14,7 +14,7 @@ import { TIMES, SECRETS, CHARACTERS } from './engine/data.js';
 import { NARRATION, LINES, ROLE_TEXT, TIES, WILL_RUMOR, SECRET_STORY, SECRET_REVEALS, WILL, HOUSE_LINES, POINTS, ASK,
   CONFRONT, EXPOSE_LINES, QUESTION, DISCOVER, INTRO, REPORT_INQ, REPORT_NONE, REPORT_MORE, PUBLIC } from './engine/texts.js';
 import { confession, will, gogai, midEvent, testimonyLine, trickInfo, sequel, reasoning } from './engine/story.js';
-import { esc, SHORT, FULL, ROLE, ROOM, portrait, mark, PLAN_BOX, SEARCH_ROOMS, DIFF_NAME, SIDE_NAME, fmtSec } from './common.js';
+import { esc, SHORT, FULL, ROLE, ROOM, RS, portrait, mark, PLAN_BOX, SEARCH_ROOMS, DIFF_NAME, SIDE_NAME, fmtSec } from './common.js';
 import { PLAN_SVG } from './plan-svg.js';
 import { sound } from './sound.js';
 
@@ -46,7 +46,7 @@ let seq = 0;            // 演出の通し番号。画面が変わったら古�
 /* ================= 状態 ================= */
 const fresh = (keep = {}) => ({
   v: 2, gameNo: keep.gameNo || 1, code: keep.code || null, phase: 'lobby', sub: '', diff: keep.diff || 'normal', total: keep.total || 6, tempo: keep.tempo || 'jikkuri',
-  players: keep.players || [], wins: keep.wins || {}, online: [],
+  players: keep.players || [], wins: keep.wins || {}, perfect: keep.perfect || {}, online: [],
   c: null, seat: {}, who: {}, base: [], T: {}, said: {}, cur: 0, turn: 0, tStart: 0, got: {}, house: {},
   acts: {}, published: [], seen: {}, inquired: {}, concealed: false, searches: [],
   exposed: [], exposedAt: {}, usedConf: {}, usedAsk: {}, conf: null, ask: null, paused: 0, points: [], cpuLine: null,
@@ -140,14 +140,14 @@ function onAct(a) {
   if (!a || !a.u) return;
   if (a.k === 'host') { if (a.u === hostUid()) hostCmd(a.cmd, a); return; }
   const ch = S.seat[a.u]; if (!ch) return;
-  if (a.k === 'testimony' && S.phase === 'testimony' && S.sub === 'input' && order()[S.turn] === ch) {
+  if (a.k === 'testimony' && S.phase === 'testimony' && S.sub === 'input' && !S.got[ch]) {
     const row = sanitizeRow(ch, a.row); if (!row) return;
     S.T[ch][S.cur] = row; S.got[ch] = true;
-    // 早く送ったら、そのまま次へ。ただし送った瞬間には出さず、2〜6秒のゆらぎを置く（入力の速さから嘘を読まれにくくする）
-    S.deadline = Math.min(S.deadline || Infinity, Date.now() + 2000 + Math.floor(Math.random() * 4000));
-    save(); pushAll(); redraw();
+    // 全員がそろったら、少しおいて読み上げへ
+    if (S.c.cast.every((x) => S.got[x])) S.deadline = Math.min(S.deadline || Infinity, Date.now() + 1500);
+    save(); pushAll(); redraw(true);
   }
-  if (a.k === 'draft' && S.phase === 'testimony' && S.sub === 'input' && order()[S.turn] === ch) {
+  if (a.k === 'draft' && S.phase === 'testimony' && S.sub === 'input' && !S.got[ch]) {
     const row = sanitizeRow(ch, a.row); if (row) { S.draft = { ...(S.draft || {}), [ch]: row }; save(); }
   }
   // 話し合いを終えてよい（全員がそろえば次へ。進行役が一人で打ち切らないように）
@@ -195,7 +195,7 @@ function hostCmd(cmd, a = {}) {
   if (cmd === 'start' && S.phase === 'lobby') { startGame(); return; }
   if (cmd === 'extend' && S.deadline) { S.deadline += 30000; save(); pushAll(); return; }
   if (cmd === 'again' && S.phase === 'result') {
-    S = fresh({ code: S.code, players: S.players.filter((p) => !p.cpu), wins: S.wins, diff: S.diff, total: S.total, tempo: S.tempo, gameNo: (S.gameNo || 1) + 1 });
+    S = fresh({ code: S.code, players: S.players.filter((p) => !p.cpu), wins: S.wins, perfect: S.perfect, diff: S.diff, total: S.total, tempo: S.tempo, gameNo: (S.gameNo || 1) + 1 });
     go('lobby'); return;
   }
   if (cmd === 'skip' && ((S.phase === 'tsuikyu' && !S.sub) || ['discuss', 'runoff', 'vote'].includes(S.phase))) return;
@@ -215,7 +215,7 @@ function next() {
   if (p === 'discover') return go('gogai');
   if (p === 'gogai') return startPractice();
   if (p === 'practice') return startCycle(1);
-  if (p === 'clock') return startTurn(0);
+  if (p === 'clock') return startInput();
   if (p === 'testimony') { if (S.sub === 'input') return endInput(); return; }
   if (p === 'check') return startInvestigate();
   if (p === 'investigate') return endRound();
@@ -288,7 +288,7 @@ async function runPractice(my) {
   const say = async (t) => { if (my !== seq || !box) return; await sound.say(box, t); await wait(2500); };
   if (!S.c.practice) {
     // 2回目以降：21:00 の証言を一度に並べ、一行だけ語る
-    for (const ch of S.base) { const cell = stage.querySelector(`[data-cell="${ch}-0"]`); if (cell) { cell.textContent = ROOM(S.T[ch][0].room); cell.classList.add('in'); } }
+    for (const ch of S.base) { const cell = stage.querySelector(`[data-cell="${ch}-0"]`); if (cell) { cell.textContent = RS(S.T[ch][0].room); cell.classList.add('in'); } }
     await say(NARRATION.practice.short);
     if (my !== seq) return;
     S.sub = 'done'; save(); pushAll(); return;
@@ -302,7 +302,7 @@ async function runPractice(my) {
     if (d) d.innerHTML = `<img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 24)} ${esc(FULL(ch))}<small>${esc(nameOf(ch))}</small></b><p id="pline"></p></div>`;
     const el = stage.querySelector('#pline');
     if (el) await sound.say(el, testimonyLine(S.c, ch, 0, S.T), SHORT(ch));
-    const cell = stage.querySelector(`[data-cell="${ch}-0"]`); if (cell) { cell.textContent = ROOM(S.T[ch][0].room); cell.classList.add('in'); }
+    const cell = stage.querySelector(`[data-cell="${ch}-0"]`); if (cell) { cell.textContent = RS(S.T[ch][0].room); cell.classList.add('in'); }
     await wait(500);
   }
   if (my !== seq) return;
@@ -318,7 +318,7 @@ async function runPractice(my) {
     await say(NARRATION.practice.confess.replace(/\{a\}/g, SHORT(pl.person)).replace('{b}', SHORT(pl.partner)).replace('{reason}', pl.reason.replace(/のを知られたくない$/, 'のを、知られたくなかったんです')));
     solvePractice();
     const r = S.c.records[pl.person][0];
-    const cell = stage.querySelector(`[data-cell="${pl.person}-0"]`); if (cell) cell.textContent = ROOM(r.room);
+    const cell = stage.querySelector(`[data-cell="${pl.person}-0"]`); if (cell) cell.textContent = RS(r.room);
     k.people.forEach((p) => { const c2 = stage.querySelector(`[data-cell="${p}-0"] .ng`); if (c2) c2.classList.add('solved'); });
     save();
   }
@@ -347,40 +347,44 @@ function startCycle(t) {
   if (t === 1) { solvePractice(); if (!S.trickChosen) { S.trickChosen = true; save(); } }
   S.cur = t; S.acts = {}; S.ask = null; S.conf = null; S.cpuLine = null;
   go('clock');
-  const my = seq; wait(9000).then(() => { if (my === seq) startTurn(0); });
+  const my = seq; wait(9000).then(() => { if (my === seq) startInput(); });
 }
 
-function startTurn(i) {
-  const ord = order();
-  if (i >= ord.length) { startCheck(); return; }
-  S.turn = i; S.got = {}; S.tStart = Date.now();
-  const ch = ord[i];
-  if (isCpu(ch)) S.got[ch] = true;
+// 証言：全員が同時にスマホで入力し、そろったら（または時間切れで）、順番に一人ずつ読み上げる
+function startInput() {
+  S.turn = 0; S.got = {}; S.tStart = Date.now(); S.draft = {};
+  S.c.cast.filter(isCpu).forEach((ch) => { S.got[ch] = true; S.T[ch][S.cur] = JSON.parse(JSON.stringify(S.c.testimony[ch][S.cur])); });
   go('testimony', 'input');
-  S.deadline = S.tStart + (SOLO && isCpu(ch) ? 4000 : D().input); save(); pushAll();
+  S.deadline = S.tStart + (SOLO ? Math.min(D().input, 20000) : D().input); save(); pushAll();
 }
 function endInput() {
-  // 送った人は送ってから2〜6秒後、送らなかった人は時間切れでここに来る
   if (S.sub !== 'input') return;
-  const ch = order()[S.turn];
-  // 時間切れ：CPU は既定の証言。人はスマホに入っていた内容（送っていなくても）。何も触っていなければ本当の行動
-  if (!S.got[ch]) {
+  // 送らなかった人：スマホに入っていた内容（送っていなくても）。何も触っていなければ本当の行動。秘密の時刻で空欄なら本当の行動
+  for (const ch of S.c.cast) {
+    if (S.got[ch]) continue;
     const r = S.c.records[ch][S.cur];
-    S.T[ch][S.cur] = JSON.parse(JSON.stringify(isCpu(ch) ? S.c.testimony[ch][S.cur] : (S.draft?.[ch] || { room: r.room, saw: r.saw })));
+    const d = S.draft?.[ch];
+    S.T[ch][S.cur] = JSON.parse(JSON.stringify(d && d.room ? d : { room: r.room, saw: r.saw }));
   }
-  if (S.draft) delete S.draft[ch];
-  S.said[`${ch}-${S.cur}`] = true;
-  S.sub = 'speak'; S.deadline = 0; seq++; save(); render(); pushAll();
+  S.draft = {};
+  S.turn = 0; S.sub = 'speak'; S.deadline = 0; seq++; save(); render(); pushAll();
   speak(seq);
 }
 async function speak(my) {
-  const ch = order()[S.turn], t = S.cur;
-  const el = stage.querySelector('#dlgText');
-  if (el) await sound.say(el, testimonyLine(S.c, ch, t, S.T), SHORT(ch));
-  const cell = stage.querySelector(`[data-cell="${ch}-${t}"]`);
-  if (cell) { cell.textContent = ROOM(S.T[ch][t].room); cell.classList.add('in'); }
-  await wait(2300);
-  if (my === seq) startTurn(S.turn + 1);
+  const ord = order(), t = S.cur;
+  for (let i = S.turn; i < ord.length; i++) {
+    if (my !== seq) return;
+    S.turn = i; save(); redraw(); pushAll();
+    const ch = ord[i];
+    const el = stage.querySelector('#dlgText');
+    if (el) await sound.say(el, testimonyLine(S.c, ch, t, S.T), SHORT(ch));
+    if (my !== seq) return;
+    S.said[`${ch}-${t}`] = true; save();
+    const cell = stage.querySelector(`[data-cell="${ch}-${t}"]`);
+    if (cell) { cell.textContent = RS(S.T[ch][t].room); cell.classList.add('in'); }
+    await wait(2300);
+  }
+  if (my === seq) startCheck();
 }
 
 // その時刻の食い違いに赤丸をつける
@@ -813,7 +817,11 @@ function revealText(ch) {
 }
 function showResult() {
   const j = S.judge;
-  for (const p of S.c.cast) { const nm = nameOf(p); if (j.result[p].win && !isCpu(p)) S.wins[nm] = (S.wins[nm] || 0) + 1; }
+  for (const p of S.c.cast) {
+    const nm = nameOf(p); if (isCpu(p)) continue;
+    if (j.result[p].win) S.wins[nm] = (S.wins[nm] || 0) + 1;
+    if (j.result[p].tier === 'perfect') { S.perfect = S.perfect || {}; S.perfect[nm] = (S.perfect[nm] || 0) + 1; }
+  }
   go('result');
 }
 
@@ -824,6 +832,7 @@ function resumeSequences() {
   else if (p === 'practice' && S.sub !== 'done') { if (S.practiceSolved) { S.sub = 'done'; save(); pushAll(); } else runPractice(seq); }
   else if (p === 'clock') startCycle(S.cur);
   else if (p === 'testimony' && S.sub === 'speak') speak(seq);
+  else if (p === 'testimony' && S.sub === 'input' && !S.deadline) endInput();
   else if (p === 'check') startCheck();
   else if (p === 'event') startEvent();
   else if (p === 'tsuikyu') {
@@ -871,7 +880,7 @@ function pushAll() {
     runoff: S.runoff && !S.runoffDone ? S.runoff : [],
     readyN: Object.keys(S.ready || {}).length,
     published: c ? S.published.map((x) => ({ ...publicClue(x.id), by: x.by })) : [],
-    table: c ? c.cast.map((ch) => ({ id: ch, rows: TIMES.slice(0, c.nT).map((_, t) => saidAt(ch, t) ? { room: ROOM(S.T[ch][t].room), saw: S.T[ch][t].saw.map(SHORT) } : { room: '' }) })) : [],
+    table: c ? c.cast.map((ch) => ({ id: ch, rows: TIMES.slice(0, c.nT).map((_, t) => saidAt(ch, t) ? { room: RS(S.T[ch][t].room), saw: S.T[ch][t].saw.map(SHORT) } : { room: '' }) })) : [],
     points: S.phase === 'tsuikyu' ? S.points.map((p) => p.text) : [],
     exposed: S.exposed,
     stakes: Object.fromEntries(Object.entries(S.stakeShown || {}).map(([p, t]) => [p, TIMES[t]])),
@@ -930,7 +939,9 @@ function privFor(uid) {
   const sec = c.secrets[ch];
   const o = {
     seated: true, ch, side,
-    roleText: ROLE_TEXT[side].replace('{culprit}', side === 'accomplice' ? FULL(c.culprit) : ''),
+    roleText: sec ? ROLE_TEXT[side].replace('{culprit}', side === 'accomplice' ? FULL(c.culprit) : '')
+      : ({ innocent: 'あなたは無実です。犯人が逮捕されれば勝ち。', culprit: 'あなたが犯人です。逃げ切れば勝ち。犯行の時刻をごまかしてください。',
+        accomplice: `あなたは共犯者です。犯人は ${FULL(c.culprit)} です。犯人が逃げ切れば、あなたも勝ち。犯人をかばう嘘をついてもかまいません。` })[side],
     secret: sec ? secretFor(ch) : null,
     tie: TIES[ch][c.motives[ch]],
     exposed: S.exposed.includes(ch),
@@ -938,7 +949,7 @@ function privFor(uid) {
     sheet: recordSheet(c, ch),
     path: c.paths[ch],
     practice: testimonyLine(c, ch, 0, S.T),
-    myTurn: S.phase === 'testimony' && S.sub === 'input' && order()[S.turn] === ch,
+    myTurn: S.phase === 'testimony' && S.sub === 'input',
     sent: !!S.got?.[ch],
     trueRow: S.cur >= 1 ? { room: c.records[ch][S.cur].room, saw: c.records[ch][S.cur].saw } : null,
     act: S.phase === 'investigate' || S.phase === 'findings' ? (S.acts[ch] || null) : null,
@@ -1003,7 +1014,7 @@ function table(focus, { conflicts = [], speaking = null } = {}) {
   const rows = S.base.map((ch) => {
     const cells = [];
     for (let t = 0; t < c.nT; t++) {
-      const txt = practiceBlank ? '' : (saidAt(ch, t) ? ROOM(T[ch][t].room) : '');
+      const txt = practiceBlank ? '' : (saidAt(ch, t) ? RS(T[ch][t].room) : '');
       const ng = bad.has(`${ch}-${t}`) && txt;
       cells.push(`<td class="${t === focus ? 'fc' : ''}" data-cell="${ch}-${t}">${ng ? `<span class="ng">${esc(txt)}</span>` : esc(txt)}</td>`);
     }
@@ -1086,23 +1097,25 @@ const VIEWS = {
       <div class="dlg meetd n${S.c.cast.length}" id="meetDlg" hidden></div>
       ${phasebar('事件発生', '<span class="hint">誰が何を持っているかは、スマホの「証拠」タブの人物帳でいつでも見られます</span>')}</div>`;
   },
+  // 遊び方：核の動作（証言の食い違いから嘘を見抜く）を先に、ほかは短く
   rules() {
     const steps = [
-      ['証言', '時計が進むたびに、一人ずつ順に、その時刻にどこにいて誰を見たかを言う。順番は時刻ごとに一つずつずれる。嘘をつくかどうかは自分で決める'],
-      ['捜査', 'その時刻までに残った手がかりを探す。一度に見つかるのは2つまで。部屋を調べるか、一度だけ、前の時刻に誰と一緒にいたかを照会する。見つけた手がかりは、公開するか伏せるかを選ぶ。伏せたときの報告は「何も見つからなかった」「見つけたが言えない」のどちらを名乗ってもよい'],
-      hasSecrets() ? ['追及と突き付け', '犯人も含めて全員が、事件とは別の秘密を抱えている。秘密の痕跡には持ち主の名前が出る。その人に突き付け、その人が痕跡の時刻に嘘をついていれば、秘密が暴かれ「醜聞」になる。本当のことを言っていれば、暴くものはない。外せば、突き付けた人の秘密の時刻が明かされる。暴かれた嘘は本当の行動に直される。話し合いは、全員が「終えてよい」を押すか、時間が来るまで続く']
-        : ['追及', 'その時刻の食い違いを、全員で問い詰める。今夜は秘密のない、やさしい事件。話し合いは、全員が「終えてよい」を押すか、時間が来るまで続く'],
-      ['評決', '最多票の一人が逮捕される。並んだときは、その人たちの弁明を聞いて一度だけ決選投票。それでも並べば逮捕なし。犯人が捕まれば無実の人の勝ち、逃げ切れば犯人と共犯の勝ち'],
+      ['証言', '時計が進むたびに、全員がスマホで同時に「どこにいて、誰を見たか」を書く。テレビが順に読み上げ、行動表に並ぶ。嘘をついてもよい'],
+      ['捜査', '部屋を一つ調べる（一度に見つかるのは2つまで）。見つけた物は、公開しても伏せてもよい。一度だけ、誰かが前の時刻に誰と一緒だったかを照会できる'],
+      hasSecrets() ? ['追及', '赤丸の食い違いを問い詰める。秘密の痕跡には持ち主の名前が出る。その人が痕跡の時刻に嘘をついていれば、突き付けて秘密を暴ける（外すと自分の秘密の時刻が出る。一人一回）']
+        : ['追及', '赤丸の食い違いを問い詰める。今夜は秘密のない、やさしい事件'],
+      ['評決', '最多票の一人を逮捕する。並んだら、弁明を聞いて一度だけ決選投票'],
     ];
     return `<div class="bp">${header('遊び方', '今夜のきまり')}
+      <p class="core">時刻ごとの証言を並べ、<b>食い違い</b>から犯人の嘘を見抜く。</p>
       <ol class="rules">${steps.map(([h, t], i) => `<li><span class="no">${i + 1}</span><div><b>${esc(h)}</b><p>${esc(t)}</p></div></li>`).join('')}</ol>
-      ${sheet(`<h2>勝ち負けと判子</h2><p>点数はありません。勝ちか負けかと、秘密の判子が一つ。</p>
-        ${hasSecrets() ? `<p class="pair"><span class="st keep">秘密を守った</span>最後まで秘密を暴かれなかった</p>
-        <p class="pair"><span class="st exp">醜聞</span>突き付けで秘密を暴かれた</p>
-        <p class="pair"><span class="st told">打ち明けた</span>秘密の時刻に、本当のことを証言した</p>
-        <p>スマホの画面は、見せても証明になりません。誰の画面にも「人に見せる用」があり、無実の人と同じ表示になります。</p>
-        <p>突き付けは一人一回。</p>` : ''}
-        <p class="foot">当主は今夜、「明日、遺言書を書き換える」と告げていた。全員に、当主との因縁がある。</p>`, 'side rulesheet')}
+      ${sheet(`<h2>勝ち負け</h2>
+        <p>犯人が逮捕されれば無実の人の勝ち。逃げ切れば犯人と共犯の勝ち。</p>
+        ${hasSecrets() ? `<p><b>完勝</b>：勝ったうえで、自分の秘密も守り切ること。全員が、事件とは別の秘密を抱えている。秘密の時刻に本当のことを言えば疑いは晴れやすいが、完勝はなくなる。</p>
+        <p class="pair"><span class="st keep">秘密を守った</span>嘘をつき通した</p>
+        <p class="pair"><span class="st exp">醜聞</span>突き付けで暴かれた</p>
+        <p class="pair"><span class="st told">打ち明けた</span>本当のことを話した</p>` : ''}
+        <p class="foot">スマホの画面は、見せても証明になりません（誰の画面にも「人に見せる用」があります）。</p>`, 'side rulesheet')}
       ${phasebar('事件発生', '<span class="hint">進行役のスマホで次へ</span>')}</div>`;
   },
   discover() {
@@ -1139,8 +1152,18 @@ const VIEWS = {
       ${phasebar(TIMES[t], `<span class="hint">証言の順：${order().map(SHORT).join('　')}</span>`)}</div>`;
   },
   testimony() {
-    const ch = order()[S.turn];
     const speaking = S.sub === 'speak';
+    if (!speaking) {
+      const hs = S.c.cast.filter((x) => !isCpu(x));
+      const n = hs.filter((x) => S.got[x]).length;
+      const st = S.c.cast.map((x) => `<li class="${S.got[x] ? 'ok' : ''}">${mark(x, 20)} ${esc(SHORT(x))}<small>${S.got[x] ? '済' : '入力中'}</small></li>`).join('');
+      return `<div class="bp">${header(`${TIMES[S.cur]} の証言`, '白鷺館　当主殺害事件')}
+        ${plan(S.cur)}
+        ${sheet(`<h2>行動表</h2>${table(S.cur)}<h2 class="mt">入力の進み</h2><ul class="done">${st}</ul>`, 'side')}
+        <div class="dlg wait"><p>全員が、スマホで ${TIMES[S.cur]} の証言を書いています（${n}／${hs.length}人）。そろったら、順番に読み上げます。</p></div>
+        ${phasebar(TIMES[S.cur], timerBox('締め切りまで'))}</div>`;
+    }
+    const ch = order()[S.turn];
     return `<div class="bp">${header(`${TIMES[S.cur]} の証言`, '白鷺館　当主殺害事件')}
       <div class="turn"><small>証言中</small><b>${mark(ch, 30)} ${esc(SHORT(ch))}<span>${esc(nameOf(ch))}</span></b></div>
       ${plan(S.cur)}
@@ -1161,7 +1184,7 @@ const VIEWS = {
     const done = S.c.cast.map((ch) => `<li class="${S.acts[ch]?.done ? 'ok' : ''}">${mark(ch, 20)} ${esc(SHORT(ch))}<small>${S.acts[ch]?.done ? '済' : '捜査中'}</small></li>`).join('');
     return `<div class="bp">${header(`${TIMES[S.cur]} の捜査`, '部屋を調べる・記録を照会する')}
       ${plan(null, { tokens: false })}
-      ${sheet(`<h2>公開された手がかり</h2>${evidenceList()}<h2 class="mt">捜査の進み</h2><ul class="done">${done}</ul>`, 'side')}
+      ${sheet(`<h2>公開された手がかり</h2>${evidenceList(S.c.cast.length >= 7 ? 5 : 7)}<h2 class="mt">捜査の進み</h2><ul class="done">${done}</ul>`, 'side')}
       ${phasebar(TIMES[S.cur], timerBox())}</div>`;
   },
   findings() {
@@ -1169,7 +1192,7 @@ const VIEWS = {
       const a = S.acts[ch] || {};
       const what = a.kind === 'search' || a.kind === 'conceal' ? `${ROOM(a.room)}を調べた` : a.kind === 'inquire' ? '記録を照会した' : '何もしなかった';
       const pl = a.pub || [];
-      const pubs = pl.slice(0, 3).map((id) => { const cl = clueOf(id); return `<li>${esc(cl.text)}${cl.kind === 'secret' ? '<span class="trace">秘密の痕跡</span>' : ''}</li>`; }).join('') + (pl.length > 3 ? `<li>ほか ${pl.length - 3} 件</li>` : '');
+      const pubs = pl.slice(0, 3).map((id) => { const cl = clueOf(id); return `<li>${cl.kind === 'secret' ? '<span class="trace">秘密の痕跡</span>' : ''}${esc(cl.text)}</li>`; }).join('') + (pl.length > 3 ? `<li>ほか ${pl.length - 3} 件</li>` : '');
       return `<div class="fr pending" data-ch="${ch}"><img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 20)} ${esc(SHORT(ch))}<small>${esc(nameOf(ch))}</small><em>${esc(what)}</em></b>
         ${pubs ? `<ul>${pubs}</ul>` : `<p class="none">${a.claim === 'keep' ? '「見つけたが、今は言えない」' : a.claim === 'none' ? '「何も見つからなかった」' : '公開した手がかりはない'}</p>`}</div></div>`;
     }).join('');
@@ -1192,7 +1215,7 @@ const VIEWS = {
     return `<div class="bp">${header(`${TIMES[S.cur]} の追及`, '追及')}
       <div class="points"><h2>論点</h2><ol>${pts}</ol>
         <p class="how">${hasSecrets() ? 'その時刻に嘘をついていそうな痕跡の持ち主がいたら、スマホの「突き付ける」から。一人一回。' : '気になることは、本人に直接聞いてください。'}話し尽きたら、スマホの「話し合いを終えてよい」を。</p></div>
-      ${sheet(`<h2>行動表</h2>${table(S.cur, { conflicts: ks })}<h2 class="mt">公開された手がかり</h2>${evidenceList(5)}`, 'side')}
+      ${sheet(`<h2>行動表</h2>${table(S.cur, { conflicts: ks })}<h2 class="mt">公開された手がかり</h2>${evidenceList(S.c.cast.length >= 7 ? 2 : 4)}`, 'side')}
       <div class="dlg cpu" id="cpuLine" hidden></div>
       ${phasebar(TIMES[S.cur], readyHint() + timerBox())}</div>`;
   },
@@ -1200,7 +1223,7 @@ const VIEWS = {
     const ks = findConflicts(cc());
     return `<div class="bp">${header('評決の前に', '最後の話し合い')}
       ${sheet(`<h2>行動表</h2>${table(-1, { conflicts: ks })}`, 'left')}
-      ${sheet(`<h2>公開された手がかり</h2>${evidenceList(12)}`, 'side')}
+      ${sheet(`<h2>公開された手がかり</h2>${evidenceList(9)}`, 'side')}
       ${phasebar('評決', readyHint() + timerBox())}</div>`;
   },
   // 決選投票の前：票の並んだ人だけを出し、弁明を聞く
@@ -1268,7 +1291,7 @@ const VIEWS = {
         const lie = said && isLie(c, S.T, ch, t);
         const sec = c.secrets[ch] && c.secrets[ch].time === t;
         const tag = !lie ? '' : ch === c.culprit && t === ct ? '<em class="k">犯行</em>' : sec ? '<em class="s">秘密</em>' : ch === c.culprit ? '<em class="k">工作</em>' : '<em>嘘</em>';
-        cells.push(`<td class="a t${t} ${lie ? 'lie' : ''}"><b>${esc(ROOM(c.paths[ch][t]))}</b>${lie ? `<s>${esc(ROOM(said.room))}</s>` : ''}${tag}</td>`);
+        cells.push(`<td class="a t${t} ${lie ? 'lie' : ''}"><b>${esc(RS(c.paths[ch][t]))}</b>${lie ? `<s>${esc(RS(said.room))}</s>` : ''}${tag}</td>`);
       }
       return `<tr class="${ch === c.culprit ? 'cul' : ''}"><th>${mark(ch, 18)} ${esc(SHORT(ch))}${ch === c.culprit ? '<small>犯人</small>' : ''}</th>${cells.join('')}</tr>`;
     }).join('');
@@ -1301,7 +1324,7 @@ const VIEWS = {
       const stamp = stampOf(ch) + sname;
       const nm = nameOf(ch);
       return `<tr class="${r.win ? 'win' : ''}"><th><span class="who"><img src="${portrait(ch)}" alt="">${mark(ch, 20)} ${esc(SHORT(ch))}<small class="pn">${isCpu(ch) ? 'CPU' : esc(nm)}</small></span></th>
-        <td>${SIDE_NAME[r.side]}</td><td class="wl">${r.win ? '勝ち' : '負け'}</td><td>${stamp}</td><td class="wins">${isCpu(ch) ? '' : `${S.wins[nm] || 0}勝`}</td></tr>`;
+        <td>${SIDE_NAME[r.side]}</td><td class="wl">${r.tier === 'perfect' ? '<b class="pf">完勝</b>' : r.win ? '勝ち' : '負け'}</td><td>${stamp}</td><td class="wins">${isCpu(ch) ? '' : `${S.wins[nm] || 0}勝${S.perfect?.[nm] ? `<small>（完勝${S.perfect[nm]}）</small>` : ''}`}</td></tr>`;
     }).join('');
     const head = j.solved ? `${esc(FULL(S.c.culprit))}は逮捕された。探偵側の勝ち。` : j.arrested ? `逮捕されたのは無実の${esc(SHORT(j.arrested))}。犯人の逃げ切り。` : '票が並び、逮捕なし。犯人の逃げ切り。';
     return `<div class="bp">${header('最終結果', head)}
