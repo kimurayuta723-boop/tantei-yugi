@@ -115,7 +115,7 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
     // 1人ずつ（身代わり役から先に、犯行の時刻に置く）
     const decoyCands = rng.shuffle([...free]);
     for (const cid of decoyCands) {
-      const opts = rng.shuffle(SECRETS.filter((s) => !s.pair && s.who.includes(cid) && !Object.values(secrets).some((x) => x.id === s.id)));
+      const opts = rng.shuffle(SECRETS.filter((s) => !s.pair && s.who.includes(cid) && (!s.need || !s.need[cid] || s.need[cid] === motives[cid]) && !Object.values(secrets).some((x) => x.id === s.id)));
       let placed = false;
       for (const sec of opts) {
         const t = pickSecretTime(rng, nT, sec.room, crime, [cid], paths);
@@ -128,7 +128,7 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
     }
     // 犯人と共犯にも、一人で抱える秘密を持たせる（秘密のない人＝犯人、と見抜かれないように）
     for (const cid of [culprit, ...(accomplice ? [accomplice] : [])]) {
-      const opts = rng.shuffle(SECRETS.filter((s) => !s.pair && s.who.includes(cid) && !Object.values(secrets).some((x) => x.id === s.id)));
+      const opts = rng.shuffle(SECRETS.filter((s) => !s.pair && s.who.includes(cid) && (!s.need || !s.need[cid] || s.need[cid] === motives[cid]) && !Object.values(secrets).some((x) => x.id === s.id)));
       for (const sec of opts) {
         const t = pickSecretTime(rng, nT, sec.room, crime, [cid], paths);
         if (t == null) continue;
@@ -189,11 +189,15 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
   for (const c of cast) {
     for (let t = 0; t < nT; t++) {
       if (paths[c][t] != null) continue;
-      const ex = (t === crimeTime) ? [crimeRoom] : [];
+      const ex = (t >= crimeTime) ? [crimeRoom] : [];
+      // 標準：秘密の部屋には、その時刻ほかの人を入れない（人前で秘密のことや密会をする不自然さをなくす）
+      if (D.aloneSecrets) for (const s of Object.values(secrets)) if (s.time === t) ex.push(s.room);
       paths[c][t] = rng.weighted(habitEntries(c, ex, H));
     }
   }
   if (cast.some((c) => c !== culprit && paths[c][crimeTime] === crimeRoom)) return null;
+  if (cast.some((c) => paths[c].some((r, t) => t > crimeTime && r === crimeRoom))) return null;
+  if (D.aloneSecrets && Object.entries(secrets).some(([p, s]) => cast.some((c) => c !== p && c !== s.partner && paths[c][s.time] === s.room))) return null;
   // 凶器の目撃の型：凶器を隠した時刻、その部屋に無実の人が一人以上いる（犯人を見ている）
   if (caseType === 'witness' && !cast.some((c) => c !== culprit && paths[c][crimeTime + 1] === hideRoom)) return null;
 
@@ -265,7 +269,8 @@ function tryGenerate({ players, difficulty, rng, cpuCulpritAllowed, cpuIds, prac
 
 // 練習の回。21:00 の証言は全員、画面の示すとおりに言う（既定の証言で固定）。
 // 秘密の嘘で矛盾ができなければ、同じ部屋にいた無実の二人のうち一人に小さな嘘をつかせる。
-const PRACTICE_REASONS = ['厨房で夜食をつまみ食いしたのを知られたくない', '誰かの手紙をのぞき見たのを知られたくない', '煙草を吸いに抜け出したのを知られたくない'];
+// 部屋に関係なく通る理由だけにする（その部屋にいなかったことになる理由は使わない）
+const PRACTICE_REASONS = ['二人で内緒の話をしていたのを、知られたくない', '二人で口げんかをしていたのを、知られたくない', '二人で夕食の残りをつまんでいたのを、知られたくない'];
 function setupPractice(c, rng) {
   const ok = (k) => k.time === 0 && !k.people.includes(c.culprit);
   let k = findConflicts(c).find(ok);
@@ -310,7 +315,7 @@ function pickBlackout(c, rng) {
 function pickSecretTime(rng, nT, room, crime, people, paths) {
   // 21:00 は練習の回で証言が決まっているので、秘密の時刻にしない（嘘を自分で選べないため）
   const ts = rng.shuffle([...Array(nT).keys()]).filter((t) => t > 0 &&
-    !(room === crime.room && t === crime.time) && people.every((p) => paths[p][t] == null));
+    !(room === crime.room && t >= crime.time) && people.every((p) => paths[p][t] == null));
   return ts.length ? ts[0] : null;
 }
 
@@ -421,7 +426,7 @@ export function defaultTestimony(c, rng) {
       if (s.lieKind === 'company') {
         T[p][s.time].saw = T[p][s.time].saw.filter((o) => o !== s.partner);
       } else {
-        const room = rng.weighted(habitEntries(p, [s.room, ...(s.time === c.crime.time ? [c.crime.room] : [])], c.habits));
+        const room = rng.weighted(habitEntries(p, [s.room, ...(s.time >= c.crime.time ? [c.crime.room] : [])], c.habits));
         T[p][s.time] = { room, saw: [] };
       }
     }

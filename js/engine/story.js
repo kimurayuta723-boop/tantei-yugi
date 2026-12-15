@@ -19,8 +19,14 @@ export function will(c) {
   };
 }
 
+// 館にいた顔ぶれは、実際の配役から書く（家族のいない回に「家族」と書かないように）
+const KNUM = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+// 紙面の数字は漢数字で（二十九、六十八など）
+const kan = (n) => n <= 10 ? KNUM[n] : `${n >= 20 ? KNUM[Math.floor(n / 10)] : ''}十${n % 10 ? KNUM[n % 10] : ''}`;
+const KIN = { mitsuko: '家族', makoto: '家族', okita: '使用人', kashiwagi: '使用人', shiraishi: '使用人', sanjo: '使用人', kurokawa: '客人', hayama: '客人' };
 export function gogai(c, { finder, whispered, from, to }) {
-  const v = { weapon: c.crime.weapon, wshort: c.crime.weaponShort, n: c.players, finder, whispered, from, to };
+  const members = ['家族', '使用人', '客人'].filter((k) => c.cast.some((p) => KIN[p] === k)).join('、');
+  const v = { weapon: c.crime.weapon, wshort: c.crime.weaponShort, n: kan(c.players), finder, whispered, from, to, members };
   return {
     headline: GOGAI.headline,
     sub: GOGAI.sub[c.crime.room].map((s) => fill(s, v)),
@@ -60,14 +66,14 @@ export function trickInfo(c) {
 export function sequel(c, judge, exposed = []) {
   const k = judge.solved ? 'solved' : judge.arrested ? 'wrong' : 'none';
   const C = CHARACTERS[c.culprit], A = judge.arrested ? CHARACTERS[judge.arrested] : null;
-  const v = { short: C.short, full: C.name.replace(' ', ''), role: C.role, age: C.age, weapon: c.crime.weaponShort, motive: c.motiveName,
-    arrested: A ? A.short : '', afull: A ? A.name.replace(' ', '') : '', arole: A ? A.role : '', n: c.cast.length };
+  const v = { short: C.short, full: C.name.replace(' ', ''), role: C.role, age: kan(C.age), weapon: c.crime.weaponShort, motive: c.motiveName,
+    arrested: A ? A.short : '', afull: A ? A.name.replace(' ', '') : '', arole: A ? A.role : '', n: kan(c.cast.length) };
   const ex = exposed.filter((p) => c.cast.includes(p));
   return {
     headline: SEQUEL.head[k].map((x) => fill(x, v)),
     sub: SEQUEL.sub[k].map((x) => fill(x, v)),
     body: [fill(SEQUEL.body[k], v),
-      SEQUEL.will + (ex.length ? fill(SEQUEL.scandal, { k: ex.length, names: ex.map((p) => CHARACTERS[p].short).join('・') }) : SEQUEL.noScandal),
+      SEQUEL.will + (ex.length ? fill(SEQUEL.scandal, { k: kan(ex.length), names: ex.map((p) => CHARACTERS[p].short).join('・') }) : SEQUEL.noScandal),
       SEQUEL.tail],
     caption: SEQUEL.caption,
   };

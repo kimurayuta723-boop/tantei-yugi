@@ -72,6 +72,7 @@ export const CHARACTERS = {
 export const CHAR_IDS = Object.keys(CHARACTERS);
 
 // 秘密。lieKind: location = 居場所を偽る / company = 「一人だった」と偽る
+// need: 人物ごとに、話が通る動機（A/B）。例：沖田の「遺言書の盗み見」は解雇の話（A）があるときだけ
 export const SECRETS = [
   { id: 'tryst',   name: '温室での密会',       room: 'greenhouse', pair: true,  lieKind: 'company',
     who: [['okita', 'sanjo'], ['mitsuko', 'hayama'], ['makoto', 'shiraishi']],
@@ -80,7 +81,7 @@ export const SECRETS = [
     who: [['sanjo', 'hayama']],
     clue: '撞球台の下に、帳簿から破り取った頁の切れ端' },
   { id: 'will',    name: '遺言書の盗み見',     room: 'study',      pair: false, lieKind: 'location',
-    who: ['mitsuko', 'makoto', 'okita'], clue: '金庫の扉に、触れた跡と{trace}' },
+    who: ['mitsuko', 'makoto', 'okita'], need: { mitsuko: 'A', okita: 'A' }, clue: '金庫の扉に、触れた跡と{trace}' },
   { id: 'cash',    name: '金庫から現金を抜いた', room: 'study',    pair: false, lieKind: 'location',
     who: ['makoto', 'kurokawa'], clue: '金庫の札束の帯が一本切れている' },
   { id: 'drink',   name: '酒の盗み飲み',       room: 'billiard',   pair: false, lieKind: 'location',
@@ -90,7 +91,7 @@ export const SECRETS = [
   { id: 'backdoor',name: '裏口の窓越しに外の人と会った', room: 'kitchen', pair: false, lieKind: 'location',
     who: ['kashiwagi', 'shiraishi'], clue: '裏口の窓の外に、来て帰っただけの泥の足跡' },
   { id: 'letter',  name: '手紙を燃やした',     room: 'dining',     pair: false, lieKind: 'location',
-    who: ['mitsuko', 'shiraishi', 'okita'], clue: '暖炉に燃え残った便箋の端' },
+    who: ['mitsuko', 'shiraishi', 'okita'], need: { shiraishi: 'A', okita: 'B' }, clue: '暖炉に燃え残った便箋の端' },
   { id: 'pawn',    name: '銀の匙を持ち出した', room: 'dining',     pair: false, lieKind: 'location',
     who: ['makoto', 'okita', 'kurokawa'], clue: '食器棚の銀の匙が、一揃い足りない' },
   { id: 'plate',   name: '写真の乾板を現像した', room: 'kitchen',  pair: false, lieKind: 'location',
@@ -109,7 +110,7 @@ export const TRICKS = [
 // chooseTrick: 犯人が工作を選ぶ / conceal: 隠蔽工作 / types: 事件の型 / assist: 犯人の手引き・探偵の勘・推理ボードの印
 export const DIFFICULTY = {
   normal: { times: 4, secrets: true, pairs: 1, lines: 2, trick: true, accompliceFrom: 7, decoyVisit: true,
-    chooseTrick: false, conceal: false, types: ['two', 'two', 'double'], assist: true },
+    chooseTrick: false, conceal: false, types: ['two', 'two', 'double'], assist: true, aloneSecrets: true },
   hard:   { times: 4, secrets: true, pairs: 2, lines: 2, trick: true, accompliceFrom: 6, decoyVisit: true,
     chooseTrick: true, conceal: true, types: ['two', 'double', 'witness', 'witness'], assist: false },
 };
