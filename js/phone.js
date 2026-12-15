@@ -230,7 +230,8 @@ function miniTable(upto) {
 
 const SCREENS = {
   lobby() {
-    const names = (P.names || []).map((n, i) => `<li>${esc(n)}${i === 0 ? '<small>進行役</small>' : ''}</li>`).join('');
+    const myName = V.name || '';
+    const names = (P.names || []).map((n, i) => `<li>${esc(n)}${i === 0 ? '<small>進行役</small>' : ''}${n === myName ? '<small>あなた</small>' : ''}</li>`).join('');
     let host = '';
     if (isHost()) {
       const seg = (k, opts, cur) => `<div class="seg">${opts.map(([v, l]) => `<button data-set="${k}" data-v="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
@@ -243,6 +244,7 @@ const SCREENS = {
     }
     return `<main class="pad"><p class="kick">探偵遊戯　其ノ一</p><h1 class="ttl">白鷺館事件</h1>
       <p>参加しました。全員がそろうのを待っています。</p>
+      ${myName ? `<p class="mu small">あなたの名前は「${esc(myName)}」です。入り直すときも、この名前で入ってください。</p>` : ''}
       <ol class="names">${names}</ol>${host}</main>`;
   },
   meet() { return `<main class="pad">${roleCard()}<p class="mu small">上のタブで「役と秘密」「本当の記録」をいつでも見られます。人に見られないように。</p></main>`; },
@@ -317,7 +319,7 @@ function testimonyForm() {
 /* ---------- 捜査 ---------- */
 function investigate() {
   const a = V.act;
-  const title = `${T(P.cur)} までの捜査`;
+  const title = `${T(P.cur)} の捜査`;
   if (a && a.done) return `<main class="pad">${head(title)}${actSummary()}${look('ほかの人の捜査が終わるのを待っています。')}</main>`;
   if (a && a.kind === 'search') {
     const key = `${P.cur}-${a.room}`;

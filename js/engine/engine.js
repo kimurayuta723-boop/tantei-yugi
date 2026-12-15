@@ -263,13 +263,14 @@ function pickBlackout(c, rng) {
 }
 
 function pickSecretTime(rng, nT, room, crime, people, paths) {
-  const ts = rng.shuffle([...Array(nT).keys()]).filter((t) =>
+  // 21:00 は練習の回で証言が決まっているので、秘密の時刻にしない（嘘を自分で選べないため）
+  const ts = rng.shuffle([...Array(nT).keys()]).filter((t) => t > 0 &&
     !(room === crime.room && t === crime.time) && people.every((p) => paths[p][t] == null));
   return ts.length ? ts[0] : null;
 }
 
 export const fmtMinute = (m) => `21:${String(m).padStart(2, '0')}`;
-const footText = (cl) => cl.range[0] === cl.range[1] ? `足跡は ${cl.count} 人分` : `足跡は ${cl.range[0]}〜${cl.range[1]} 人分`;
+const footText = (cl) => (cl.range[0] === cl.range[1] ? `足跡は ${cl.count} 人分` : `足跡は ${cl.range[0]}〜${cl.range[1]} 人分`) + '（夜全体）';
 
 function applyTrick(c, rng) {
   const options = TRICKS.map((t) => t.id).filter((id) => {

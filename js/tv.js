@@ -107,10 +107,14 @@ function onPlayers(list) {
     .sort((a, b) => (a.t || 0) - (b.t || 0));
   if (S.phase === 'lobby') {
     const people = [];
+    // 同じ名前の人が後から入ったときは「２」「３」を付けて受け付ける（黙って外さない）
+    const ZEN = '０１２３４５６７８９';
     for (const e of entries) {
-      if (people.some((p) => p.name === e.name)) continue;
       if (people.length >= 8) break;
-      people.push({ uid: e.uid, name: e.name, cpu: false });
+      let name = e.name || '名無し', k = 2;
+      const base = name.slice(0, 7);
+      while (people.some((p) => p.name === name)) name = base + ZEN[k++];
+      people.push({ uid: e.uid, name, cpu: false });
     }
     S.players = people;
     if (S.total < humans().length) S.total = Math.min(8, Math.max(5, humans().length));
@@ -797,7 +801,7 @@ function secretFor(ch) {
 }
 
 function privFor(uid) {
-  if (!S.c || !S.seat[uid]) return { seated: false };
+  if (!S.c || !S.seat[uid]) return { seated: false, name: S.players.find((p) => p.uid === uid)?.name || '' };
   const ch = S.seat[uid], c = S.c;
   const side = ch === c.culprit ? 'culprit' : ch === c.accomplice ? 'accomplice' : 'innocent';
   const sec = c.secrets[ch];
@@ -1006,7 +1010,7 @@ const VIEWS = {
   },
   investigate() {
     const done = S.c.cast.map((ch) => `<li class="${S.acts[ch]?.done ? 'ok' : ''}">${mark(ch, 20)} ${esc(SHORT(ch))}<small>${S.acts[ch]?.done ? '済' : '捜査中'}</small></li>`).join('');
-    return `<div class="bp">${header(`${TIMES[S.cur]} までの捜査`, '部屋を調べる・記録を照会する')}
+    return `<div class="bp">${header(`${TIMES[S.cur]} の捜査`, '部屋を調べる・記録を照会する')}
       ${plan(null, { tokens: false })}
       ${sheet(`<h2>公開された手がかり</h2>${evidenceList()}<h2 class="mt">捜査の進み</h2><ul class="done">${done}</ul>`, 'side')}
       ${phasebar(TIMES[S.cur], timerBox())}</div>`;
@@ -1020,7 +1024,7 @@ const VIEWS = {
       return `<div class="fr pending" data-ch="${ch}"><img src="${portrait(ch)}" alt=""><div><b>${mark(ch, 20)} ${esc(SHORT(ch))}<small>${esc(nameOf(ch))}</small><em>${esc(what)}</em></b>
         ${pubs ? `<ul>${pubs}</ul>` : '<p class="none">公開した手がかりはない</p>'}</div></div>`;
     }).join('');
-    return `<div class="bp">${header(`${TIMES[S.cur]} までの捜査の結果`, '捜査の報告')}
+    return `<div class="bp">${header(`${TIMES[S.cur]} の捜査の結果`, '捜査の報告')}
       <div class="finds rep n${S.c.cast.length}">${rows}</div>
       <div class="dlg rep" id="repDlg"></div>
       <div class="evcard" id="evCard"></div>
