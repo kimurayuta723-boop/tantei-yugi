@@ -87,6 +87,21 @@ export function reasoning(c, published = []) {
     return hit.length ? `（公開したのは${[...new Set(hit.map((x) => N(x.by)))].join('・')}）` : '（誰も公開しなかった）';
   };
   const out = [];
+  // 一人一回の嘘：犯行の時刻の嘘つきを並べ、身代わりは痕跡で外れ、偽の痕跡は綻びで崩れる
+  if (c.oneLie) {
+    const ct = c.crime.time;
+    out.push(`全員が一度だけ嘘をついた。${N(c.culprit)}の嘘は、犯行の時刻 ${TIMES[ct]} だった。`);
+    for (const d of c.decoys || [c.decoy]) {
+      const ds = c.secrets[d], tr = c.clues.find((x) => x.kind === 'secret' && !x.fake && (x.owner === d || x.partner === d));
+      if (ds && ds.time === ct) out.push(`${N(d)}も ${TIMES[ct]} に嘘をついていたが、痕跡から${R(ds.room)}にいたと分かる。「${SECRETS.find((x) => x.id === ds.id).name}」を隠すためだった。` + by([tr]));
+    }
+    // 偽装：信じると、犯行の時刻の嘘の数が合わなくなる（犯人の嘘が二つになる）
+    if (c.forged) {
+      const f = c.clues.find((x) => x.id === c.forged.clue);
+      out.push(`現場の${N(c.forged.victim)}の${CHARACTERS[c.forged.victim].trace}は、${N(c.culprit)}が置いた偽物だった。信じると${N(c.forged.victim)}が犯人になり、${N(c.culprit)}の ${TIMES[ct]} の嘘が説明できなくなる。` + by([f]));
+    } else out.push(`犯行の時刻 ${TIMES[ct]} に嘘をつき、ほかの時刻の痕跡でも外れなかったのは、${N(c.culprit)}だけだった。`);
+    return out;
+  }
   const scene = c.clues.filter((x) => x.kind === 'item' && x.room === c.crime.room);
   const decoys = c.decoys || [c.decoy];
   const swap = c.trick && c.trick.id === 'swap';

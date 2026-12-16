@@ -244,3 +244,11 @@ li, span, td, dd, button { word-break: auto-phrase; }
 .mr .sdone { position: absolute; left: 6px; bottom: 5px; font-style: normal; font-size: 10px; letter-spacing: .02em; opacity: .85; }
 .mr.on .sdone { opacity: 1; }
 .pad .mini { zoom: .95; }
+/* v29 一人一回の嘘 */
+.mini .mr.btn:disabled { opacity: .45; }
+.mini .mr.btn.on:disabled { opacity: 1; }
+.mini .mr.real { background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255,255,255,.12) 6px 7px); }
+.mt td.lie { position: relative; background: rgba(194,58,34,.08); }
+.mt td.lie::after { content: '嘘'; position: absolute; right: 2px; top: 2px; font-size: 10px; font-weight: 800; color: #b3361f; border: 1px solid currentColor; padding: 0 2px; line-height: 1.2; }
+.box summary.sq { font-weight: 700; font-size: 14px; letter-spacing: .02em; cursor: pointer; }
+.pick.hit { border-color: #b3361f; } .pick small { color: #b3361f; font-weight: 800; }

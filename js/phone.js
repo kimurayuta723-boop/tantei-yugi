@@ -28,7 +28,7 @@ async function boot() {
 // Firebase は空の配列を保存しないので、届いたときに補う
 const arr = (x) => (Array.isArray(x) ? x : x && typeof x === 'object' ? Object.values(x) : []);
 function fixPub(p) {
-  p.runoff = arr(p.runoff); p.stakes = p.stakes || {};
+  p.runoff = arr(p.runoff); p.stakes = p.stakes || {}; p.lieMarks = p.lieMarks || {};
   if (p.phase !== 'meet' && typeof ui !== 'undefined') ui.introDone = false;
   p.published = arr(p.published); p.cast = arr(p.cast); p.names = arr(p.names); p.order = arr(p.order); p.points = arr(p.points); p.exposed = arr(p.exposed);
   p.summary = arr(p.summary).map((x) => ({ time: x.time, lines: arr(x.lines) }));
@@ -45,7 +45,7 @@ function fixPriv(v) {
   if (v.path) v.path = arr(v.path);
   if (v.act) { v.act.found = arr(v.act.found); v.act.pub = arr(v.act.pub); }
   if (v.trueRow) v.trueRow.saw = arr(v.trueRow.saw);
-  v.traces = arr(v.traces); v.ownClues = arr(v.ownClues); v.voteOpts = arr(v.voteOpts);
+  v.traces = arr(v.traces); v.ownClues = arr(v.ownClues); v.voteOpts = arr(v.voteOpts); v.forgeOpts = arr(v.forgeOpts);
   if (v.act && v.act.kind === 'inquire') v.act.sawNames = arr(v.act.sawNames);
   if (v.show) {
     v.show.path = arr(v.show.path);
@@ -101,7 +101,7 @@ function topbar() {
   ${ui.tab === 'role' || ui.tab === 'rec' ? `<button class="showsw" id="showSw">人に見せる用に切り替える</button>` : ''}`;
 }
 // 自分の操作を待っている画面か（ほかのタブを見ているときに印を出す）
-const needsMe = () => P && ((P.phase === 'meet' && P.introNow === me() && !ui.introDone) || !!V.trickChoice || (P.phase === 'testimony' && V.myTurn && !V.sent) || (P.phase === 'investigate' && !(V.act && V.act.done)) || (P.phase === 'vote' && !V.vote) || !!V.asked);
+const needsMe = () => P && ((P.phase === 'practice' && P.pq && !P.pq.liar && !V.pqMine) || (P.phase === 'meet' && P.introNow === me() && !ui.introDone) || !!V.trickChoice || (P.phase === 'testimony' && V.myTurn && !V.sent) || (P.phase === 'investigate' && !(V.act && V.act.done)) || (P.phase === 'vote' && !V.vote) || !!V.asked);
 const timer = () => P && P.deadline ? `<span class="tm" id="tm">残り ${fmtSec(left())}</span>` : '';
 const head = (title, right = '') => `<div class="ph"><h2>${esc(title)}</h2>${right || timer()}</div>`;
 const look = (msg) => `<div class="look"><p>${msg}</p></div>`;
@@ -135,8 +135,8 @@ function roleCard() {
     <p class="when">${esc(sec.time)}　${esc(sec.room)}${sec.partner ? `　相手：${esc(sec.partner)}` : ''}</p>
     <p>${esc(sec.story)}</p>
     <div class="how"><p class="kick">嘘のつき方の例</p><p>${esc(sec.cover)}</p>
-      ${sec.seen && sec.seen.length ? `<p class="small">その時刻、${esc(sec.seen.join('・'))}が同じ部屋であなたを見ています（何をしていたかまでは見られていません）。部屋を偽ると、その人の証言と食い違います。押し切るか、本当のことを言うかはあなた次第です。</p>` : '<p class="small">その時刻にあなたを見た人は、ほかにいません。</p>'}</div>
-    <p class="mu small">${esc(sec.room)}には、この秘密の痕跡が残っています。${esc(sec.time)} に嘘をつき通し、突き付けで崩されなければ「秘密を守った」（完勝の条件）。暴かれるか、その時刻に本当のことを話すと「秘密が崩れた」になります。</p>
+      ${sec.seen && sec.seen.length ? `<p class="small">その時刻、${esc(sec.seen.join('・'))}が同じ部屋であなたを見ています（何をしていたかまでは見られていません）。部屋を偽ると、その人の証言と食い違います。${V.oneLie ? '' : '押し切るか、本当のことを言うかはあなた次第です。'}</p>` : '<p class="small">その時刻にあなたを見た人は、ほかにいません。</p>'}</div>
+    <p class="mu small">${V.oneLie ? `嘘は一人一回。${esc(sec.time)} があなたの嘘の時刻です。${esc(sec.room)}には、この秘密の痕跡が時刻付きで残っています。突き付けで嘘を見破られなければ「秘密を守った」（完勝の条件）。` : `${esc(sec.room)}には、この秘密の痕跡が残っています。${esc(sec.time)} に嘘をつき通し、突き付けで崩されなければ「秘密を守った」（完勝の条件）。暴かれるか、その時刻に本当のことを話すと「秘密が崩れた」になります。`}</p>
   </section>` : `<section class="box"><p class="kick">あなたの秘密</p><p>今夜のあなたに、事件とは別の秘密はありません。</p></section>`}
   ${V.willLine ? `<section class="box"><p class="kick">遺言書にあった、あなたへの一行</p><p class="say">${esc(V.willLine)}</p></section>` : ''}`;
 }
@@ -222,7 +222,7 @@ function render() {
   else if (ui.tab === 'role') body = topbar() + `<main class="pad">${roleCard()}</main>`;
   else if (ui.tab === 'rec') body = topbar() + recordTab();
   else if (ui.tab === 'ev') body = topbar() + evidenceTab();
-  else body = topbar() + nowBar() + (['testimony', 'check'].includes(P.phase) ? concealBox() : '') + (V.exposed ? '<p class="banner">あなたの秘密は暴かれた。<b>秘密が崩れた</b></p>' : '') + (V.trickChoice && P.phase !== 'meet' ? `<main class="pad">${trickChooser()}</main>` : '') + f();
+  else body = topbar() + nowBar() + (['testimony', 'check'].includes(P.phase) ? concealBox() : '') + (V.exposed ? `<p class="banner">${V.oneLie ? 'あなたの嘘は見破られた。' : 'あなたの秘密は暴かれた。'}<b>秘密が崩れた</b></p>` : '') + (V.plantedPub ? `<p class="banner">公開された「${esc(V.plantedPub)}」は、あなたのものではありません。あなたはその時刻、現場にいなかった。誰かが置いた偽物です。</p>` : '') + (V.trickChoice && P.phase !== 'meet' ? `<main class="pad">${trickChooser()}</main>` : '') + f();
   const y = window.scrollY;
   app.innerHTML = body;
   bind();
@@ -240,18 +240,19 @@ function nowLine() {
     case 'sequel': return 'テレビで、翌朝の新聞を見る';
     case 'rules': return 'テレビで今夜のきまりを確かめる';
     case 'discover': case 'gogai': case 'event': case 'reveal': case 'truth': case 'will': case 'secrets': return 'テレビを見る';
-    case 'practice': return '読み上げを聞いて、矛盾の見つけ方を覚える';
+    case 'practice': return P.pq ? (P.pq.liar ? 'テレビで答えを確かめる' : '嘘をついたのはどちらか、スマホで選ぶ（練習）') : 'テレビで、矛盾の見つけ方を覚える';
     case 'clock': return 'テレビの時計を見る。次は全員同時に証言を書く';
-    case 'testimony': return V.myTurn && !V.sent ? 'この時刻にいた部屋と、見た人を選んで送る（全員同時。嘘でもよい）' : V.myTurn ? 'ほかの人が送るのを待つ' : '読み上げを聞き、ほかの人の話と食い違うところを探す';
+    case 'testimony': return V.myTurn && !V.sent ? (V.oneLie ? (V.lieIdx === P.cur ? 'あなたが嘘をつく時刻。本当とは違う部屋を選んで送る' : 'この時刻は本当のことを言う。確かめて送る') : 'この時刻にいた部屋と、見た人を選んで送る（全員同時。嘘でもよい）') : V.myTurn ? 'ほかの人が送るのを待つ' : '読み上げを聞き、ほかの人の話と食い違うところを探す';
     case 'check': return 'テレビの図面で、赤い線（食い違い）を確かめる';
     case 'investigate': {
       const a = V.act;
       if (a && a.done) return 'ほかの人の捜査が終わるのを待つ';
       if (a && a.kind === 'search') return '見つけたものを公開するか伏せるか決めて、報告する';
-      return '部屋を一つ調べるか、記録を照会する';
+      return V.oneLie ? '部屋を一つ調べる（記録の照会も一回だけできる）' : '部屋を一つ調べるか、記録を照会する';
     }
     case 'findings': return 'みんなの報告を聞く。はったりかもしれない';
     case 'tsuikyu': if (P.duel) return P.duel.who.includes(me()) ? '対決の当事者。顔を上げて説明する' : P.duel.judge === me() ? '判定役。どちらを信じるか言う' : 'テレビの対決を聞き、問い詰める。済んだら「次の論点へ」';
+      if (!sub && V.oneLie) return V.canConfront ? '論点について話す。嘘をついた人と時刻が分かったら突き付ける。話し尽きたら「終えてよい」' : '論点について話す。話し尽きたら「終えてよい」';
       return sub ? 'テレビを見る' : (P.secrets ? '論点について話す。嘘をついていそうな痕跡の持ち主に突き付ける。話し尽きたら「終えてよい」' : '論点について話す。話し尽きたら「終えてよい」');
     case 'discuss': return '犯人は誰か話し合う。話し尽きたら「終えてよい」';
     case 'runoff': return '票の並んだ人の弁明を聞く';
@@ -297,8 +298,8 @@ function miniTable(upto) {
   const n = Math.min(P.nT, upto + 1);
   const m = memo();
   const head = `<tr><th></th>${TIMES.slice(0, n).map((t) => `<th>${t}</th>`).join('')}<th>メモ</th></tr>`;
-  const rows = P.table.map((r) => `<tr class="${P.exposed.includes(r.id) ? 'exp' : ''}"><th>${mark(r.id, 12)}${esc(SHORT(r.id))}${r.id === me() ? '<small>あなた</small>' : ''}${P.stakes[r.id] && !P.exposed.includes(r.id) ? `<small class="sk">秘 ${esc(P.stakes[r.id])}</small>` : ''}</th>
-    ${r.rows.slice(0, n).map((x) => `<td>${x.room ? `<b>${esc(x.room)}</b><small>${x.saw.length ? esc(x.saw.join('・')) : '一人'}</small>` : ''}</td>`).join('')}
+  const rows = P.table.map((r) => `<tr class="${P.exposed.includes(r.id) ? 'exp' : ''}"><th>${mark(r.id, 12)}${esc(SHORT(r.id))}${r.id === me() ? '<small>あなた</small>' : ''}${P.stakes[r.id] && !P.exposed.includes(r.id) && P.lieMarks[r.id] == null ? `<small class="sk">秘 ${esc(P.stakes[r.id])}</small>` : ''}</th>
+    ${r.rows.slice(0, n).map((x, t) => `<td class="${P.lieMarks[r.id] === t && x.room ? 'lie' : ''}">${x.room ? `<b>${esc(x.room)}</b><small>${x.saw.length ? esc(x.saw.join('・')) : '一人'}</small>` : ''}</td>`).join('')}
     <td>${r.id === me() ? '' : `<button class="memo m${MEMO.indexOf(m[r.id] || '？')}" data-memo="${r.id}">${m[r.id] || '？'}</button>`}</td></tr>`).join('');
   return `<div class="mt-wrap"><table class="mt">${head}${rows}</table></div><p class="mu small">メモは自分のスマホにだけ残ります。押すたびに「？・怪・白」が変わります。</p>`;
 }
@@ -311,11 +312,9 @@ const SCREENS = {
     if (isHost()) {
       const seg = (k, opts, cur) => `<div class="seg">${opts.map(([v, l]) => `<button data-set="${k}" data-v="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
       host = `<section class="box"><p class="kick">あなたが進行役です</p>
-        <p class="lab">難しさ</p>${seg('diff', [['normal', '標準'], ['hard', '上級']], P.diff === 'hard' ? 'hard' : 'normal')}
-        <p class="mu small">標準：初めての人がいるとき（犯人の嘘の候補や、話し合いの助言あり）。上級：慣れた集まり（犯人が工作を選び、隠蔽もできる。助言なし）。</p>
         <p class="lab">人数（足りない分はCPU）</p>${seg('total', [[5, '5人'], [6, '6人'], [7, '7人'], [8, '8人']], P.total)}
         <p class="lab">テンポ</p>${seg('tempo', [['jikkuri', 'じっくり'], ['sakusaku', 'さくさく']], P.tempo)}
-        <p class="mu small">じっくり：証言60秒・捜査90秒・追及は最長3分・話し合いは最長5分（8人で80分前後）。さくさく：証言20秒・捜査60秒・追及は最長90秒・話し合いは最長2分（8人で45分前後）。追及と話し合いは、全員が「終えてよい」を押すと先へ進みます。</p>
+        <p class="mu small">じっくり：証言90秒・捜査90秒・追及は最長3分・話し合いは最長5分。さくさく：証言45秒・捜査60秒・追及は最長90秒・話し合いは最長2分。追及と話し合いは、全員が「終えてよい」を押すと先へ進みます。</p>
         <button class="go" id="start">この顔ぶれで始める</button></section>`;
     }
     return `<main class="pad"><p class="kick">探偵遊戯　其ノ一</p><h1 class="ttl">白鷺館事件</h1>
@@ -340,6 +339,14 @@ const SCREENS = {
   rules() { return `<main class="pad">${look('テレビで、今夜のきまりを確かめてください。')}<p class="mu small">秘密の相手がいる人は、今のうちに目配せで口裏を合わせておきましょう。証言は全員が同時に書くので、あとから相手に合わせることはできません。</p></main>`; },
   gogai() { return SCREENS.meet(); },
   practice() {
+    if (P.pq) {
+      const q = P.pq;
+      const btn = (p) => `<button class="pick ${V.pqMine === p ? 'on' : ''} ${q.liar === p ? 'hit' : ''}" data-pq="${p}" ${V.pqMine || q.liar ? 'disabled' : ''}><img src="${portrait(p)}" alt=""><b>${mark(p, 16)} ${esc(SHORT(p))}</b>${q.liar === p ? '<small>嘘</small>' : ''}</button>`;
+      return `<main class="pad">${head('練習の突き付け')}
+        <p>21:00 に嘘をついたのは、どちらでしょう。テレビの痕跡を手がかりに選んでください。本番では、これが「突き付け」になります。</p>
+        <div class="picks">${btn(q.a)}${btn(q.b)}</div>
+        ${q.liar ? `<p class="small">${V.pqMine === q.liar ? '当たり。' : V.pqMine ? '外れ。' : ''}嘘をついていたのは${esc(SHORT(q.liar))}でした。</p>` : V.pqMine ? '<p class="mu small">選びました。ほかの人を待っています。</p>' : ''}</main>`;
+    }
     return `<main class="pad">${head('練習の回　21:00', '')}
       <section class="box big"><p class="kick">あなたの 21:00 の証言（テレビが読み上げます）</p><p class="say">${esc(V.practice || '')}</p></section>
       <p class="mu small">21:00 の証言は全員、この文のとおりです。ここから矛盾の見つけ方を練習します。</p></main>`;
@@ -393,6 +400,7 @@ const SCREENS = {
 
 /* ---------- 証言の入力（その時刻だけ。じっくり90秒・さくさく45秒） ---------- */
 function testimonyForm() {
+  if (V.oneLie) return oneLieForm();
   const key = `${P.cur}-${P.turn}`;   // 延長で締め切りが変わっても、入力中の内容を消さない
   const sec = V.secret && V.secret.time === T(P.cur);
   // 秘密の時刻は空欄から。嘘をつくか、本当のことを言うかを自分で選ぶ
@@ -420,6 +428,36 @@ function testimonyForm() {
     <details class="peek"><summary>ここまでの証言を見る</summary>${miniTable(P.cur)}</details></main>`;
 }
 
+// 一人一回の嘘：嘘の時刻でなければ本当の行動に固定。嘘の時刻は、本当にいた部屋以外から選ぶ
+function oneLieForm() {
+  const key = `${P.cur}-${P.turn}`;
+  const lieNow = V.lieIdx === P.cur, tr = V.trueRow || { room: 'hall', saw: [] };
+  const dl = V.draftLie && V.guide && V.guide.length ? { room: V.guide[0].room, saw: [] } : V.draftLie;
+  if (ui.rowFor !== key) { ui.row = lieNow ? (dl ? JSON.parse(JSON.stringify(dl)) : { room: null, saw: [] }) : JSON.parse(JSON.stringify(tr)); ui.rowFor = key; }
+  const row = ui.row;
+  const same = row.room === tr.room && JSON.stringify([...row.saw].sort()) === JSON.stringify([...tr.saw].sort());
+  const rooms = ALL_ROOMS.map((r) => { const [x, y, w, h] = MINI[r]; const on = row.room === r, real = r === tr.room;
+    const who = on ? `<i class="mw">${[me(), ...row.saw].map((id) => mark(id, 15)).join('')}</i>` : '';
+    const dis = !lieNow ? (on ? '' : 'disabled') : '';
+    return `<button class="mr btn ${on ? 'on' : ''} ${lieNow && real ? 'real' : ''}" data-room="${r}" ${dis} style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><span>${ROOM(r)}</span>${lieNow && real ? '<i class="sdone">本当にいた部屋</i>' : ''}${who}</button>`; }).join('');
+  const ppl = cast().filter((x) => x.id !== me()).map((x) => `<button class="chip p ${row.saw.includes(x.id) ? 'on' : ''}" data-saw="${x.id}" ${lieNow ? '' : 'disabled'}>${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
+  const guide = lieNow && V.guide && V.guide.length ? `<section class="box trickbox"><p class="kick">犯人の手引き：嘘の候補</p>
+    <p class="small">押すと下の欄に入ります。見た人は空欄になるので、必要なら足してください。</p>
+    <div class="chips">${V.guide.map((g) => `<button class="chip" data-guide="${g.room}">${esc(g.name)}に一人でいた<small>（${esc(g.why)}）</small></button>`).join('')}</div></section>` : '';
+  const seen = V.secret && arr(V.secret.seen).length ? `${esc(arr(V.secret.seen).join('・'))}に見られているので、その人の証言と食い違います。` : '';
+  const why = V.side === 'culprit' ? '犯行の時刻です' : 'あなたの秘密の時刻です';
+  const msg = lieNow
+    ? `<p class="warnbox">${T(P.cur)} は、あなたが嘘をつく時刻です（${why}）。嘘は一人一回。本当のこと（${esc(ROOM(tr.room))}・${tr.saw.length ? esc(tr.saw.map(SHORT).join('・')) + 'と一緒' : '一人'}）と違う内容にしてください。部屋を偽るのがふつうですが、部屋はそのままで「誰と一緒だったか」だけ偽ってもかまいません。${seen}${V.draftLie ? '初回なので、嘘の一例をはじめから入れてあります。' : ''}${V.secret && V.secret.cover && V.side !== 'culprit' ? `<br>例：${esc(V.secret.cover)}` : ''}</p>`
+    : `<p class="small">${T(P.cur)} は、本当のことを言う時刻です。嘘は一人一回で、あなたの嘘は ${esc(V.lieTime || '')}。内容を確かめて送ってください。</p>`;
+  return `<main class="pad">${head(`証言　${T(P.cur)}`)}${guide}${msg}
+    <section class="tb"><p class="lab">いた部屋${lieNow ? '（図面を押す）' : ''}</p><div class="mini">${rooms}</div>${lieNow && V.sceneAfter && row.room === V.sceneAfter ? `<p class="small warnline">${ROOM(V.sceneAfter)}は現場です。犯行のあとにいたと言うと、「なぜ遺体に気づかなかったのか」と問われます。</p>` : ''}
+      <p class="lab">見た人${lieNow ? '（誰も選ばなければ「一人だった」）' : ''}</p><div class="chips">${ppl}</div></section>
+    <p class="small sum">${row.room ? `${T(P.cur)}　${ROOM(row.room)}・${row.saw.length ? row.saw.map(SHORT).join('・') + 'と一緒' : '一人'}` : 'まだ部屋を選んでいません'}</p>
+    ${lieNow && same ? '<p class="small warnline">本当のことと同じです。嘘の時刻なので、部屋か見た人を変えてください。</p>' : ''}
+    <button class="go" id="tsend" ${row.room && !(lieNow && same) ? '' : 'disabled'}>この内容で申告する</button>
+    <details class="peek"><summary>ここまでの証言を見る</summary>${miniTable(P.cur)}</details></main>`;
+}
+
 /* ---------- 捜査 ---------- */
 function investigate() {
   const a = V.act;
@@ -428,7 +466,8 @@ function investigate() {
   if (a && a.kind === 'search') {
     const key = `${P.cur}-${a.room}`;
     if (ui.pubFor !== key) { ui.pub = {}; a.found.forEach((f) => { ui.pub[f.id] = false; }); ui.pubFor = key; }
-    const note = (f) => f.kind !== 'secret' ? '' : f.mine ? '<p class="sn">これは、あなた自身の秘密の痕跡です。公開すると、誰かに突き付けられるかもしれません。</p>'
+    const note = (f) => f.kind !== 'secret' ? '' : f.planted ? '<p class="sn">あなたは、この時刻にここにいなかった。誰かが置いたものです。</p>' : f.mine ? '<p class="sn">これは、あなた自身の秘密の痕跡です。公開すると、誰かに突き付けられるかもしれません。</p>'
+      : V.oneLie ? '<p class="sn">誰かの秘密の痕跡です。書かれた時刻に、持ち主はこの部屋にいました。その時刻の証言と違えば、それがその人の一回きりの嘘です。</p>'
       : '<p class="sn">誰かの秘密の痕跡です。事件と関係があるとは限りません。追及の時間に、持ち主の証言へ突き付けて当たれば、その人の秘密が暴かれます。公開しなくても、見つけたあなたは突き付けられます。</p>';
     const items = a.found.map((f) => `<li class="fd ${f.kind === 'secret' ? 'secretf' : ''}"><p>${esc(f.text)}</p>${note(f)}<div class="seg sm"><button data-pub="${f.id}" data-v="1" class="${ui.pub[f.id] ? 'on' : ''}">公開する</button><button data-pub="${f.id}" data-v="0" class="${ui.pub[f.id] ? '' : 'on'}">伏せる</button></div></li>`).join('');
     return `<main class="pad">${head(title)}<section class="box"><p class="kick">${esc(ROOM(a.room))}を調べた</p>
@@ -436,10 +475,11 @@ function investigate() {
       ${a.known ? `<p class="mu small">ほかに、公開済みの手がかりが ${a.known} 件（テレビの図面に出ています）。</p>` : ''}
       ${a.more ? '<p class="mu small">この部屋には、まだ何かありそうだ。ほかの人が調べると、別のものが見つかるかもしれない。</p>' : ''}</section>
       <p class="mu small">公開した手がかりはテレビに出ます。伏せた手がかりは、あなただけが知っています。</p>
-      ${Object.values(ui.pub).some(Boolean) ? '' : `<p class="lab">何も公開しないときの報告</p><div class="seg sm"><button data-claim="none" class="${ui.claim !== 'keep' ? 'on' : ''}">「何も見つからなかった」</button><button data-claim="keep" class="${ui.claim === 'keep' ? 'on' : ''}">「見つけたが、今は言えない」</button></div>
+      ${Object.values(ui.pub).some(Boolean) || V.oneLie ? '' : `<p class="lab">何も公開しないときの報告</p><div class="seg sm"><button data-claim="none" class="${ui.claim !== 'keep' ? 'on' : ''}">「何も見つからなかった」</button><button data-claim="keep" class="${ui.claim === 'keep' ? 'on' : ''}">「見つけたが、今は言えない」</button></div>
       <p class="mu small">どちらを名乗るかは、実際に見つけたかどうかと関係なく選べます。</p>`}
       <button class="go" id="pubGo">これで報告する</button></main>`;
   }
+  if (V.oneLie) return oneLieInvestigate(title);
   const canInq = V.canInquire && P.cur >= 1;
   const modes = [['search', '部屋を調べる', true], ['inquire', `記録を照会${V.canInquire ? '' : '（済）'}`, canInq]];
   const seg = `<div class="seg">${modes.map(([k, l, ok]) => `<button data-mode="${k}" class="${ui.act === k ? 'on' : ''}" ${ok ? '' : 'disabled'}>${l}</button>`).join('')}</div>`;
@@ -468,6 +508,35 @@ function investigate() {
   }
   const done = V.concealDone && V.concealDone.cur === P.cur ? `<section class="box trickbox"><p class="kick">隠蔽工作（済）</p><p>${esc(V.concealDone.item)}を、${esc(V.concealDone.fromName)}から${esc(V.concealDone.toName)}へ移した。${esc(V.concealDone.fromName)}には引きずった跡が残っている。</p></section>` : '';
   return `<main class="pad">${head(title)}${done}${seg}${body}</main>`;
+}
+// 一人一回の嘘：調べるは一画面。部屋を調べるのが基本で、人の記録の照会（一回）と犯人の偽装（一回）は下に畳む
+function oneLieInvestigate(title) {
+  const sd = V.searched || {};
+  const rooms = ALL_ROOMS.map((r) => { const [x, y, w, h] = MINI[r]; return `<button class="mr btn ${ui.room === r ? 'on' : ''}" data-sroom="${r}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><span>${ROOM(r)}</span>${sd[r] ? `<i class="sdone">${sd[r]}まで調べ済み</i>` : ''}</button>`; }).join('');
+  let inq = '';
+  if (P.cur >= 2) {
+    if (V.canInquire) {
+      const ppl = cast().filter((x) => x.id !== me()).map((x) => `<button class="chip p ${ui.person === x.id ? 'on' : ''}" data-ip="${x.id}">${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
+      const ts = TIMES.slice(1, P.cur).map((t, i) => `<button class="chip ${ui.time === i + 1 ? 'on' : ''}" data-it="${i + 1}">${t}</button>`).join('');
+      inq = `<details class="box" ${ui.inqOpen ? 'open' : ''} id="inqBox"><summary class="sq">代わりに、人の記録を照会する（一ゲームに一回）</summary>
+        <p class="small">部屋を調べる代わりに、一人が前の時刻に本当は誰と一緒にいたかを知ります（部屋は分かりません）。結果はあなたにだけ出ます。</p>
+        <p class="lab">誰の</p><div class="chips">${ppl}</div><p class="lab">どの時刻</p><div class="chips">${ts}</div>
+        <button class="go ghostb" id="inqGo" ${ui.person && ui.time != null ? '' : 'disabled'}>照会する</button></details>`;
+    } else inq = '<p class="mu small">記録の照会は使いました。</p>';
+  }
+  let forge = '';
+  if (V.forged) forge = `<section class="box trickbox"><p class="kick">偽装（済）</p><p>${esc(SHORT(V.forged.victim))}の痕跡を、${esc(V.forged.room)}に置いた（${esc(V.forged.time)} ごろに見えるように）。そばに、新しすぎるという綻びが残っている。</p></section>`;
+  else if (V.canForge) {
+    const ppl = V.forgeOpts.map((id) => `<button class="chip p ${ui.fv === id ? 'on' : ''}" data-fv="${id}">${mark(id, 14)}${esc(SHORT(id))}</button>`).join('');
+    forge = `<details class="box trickbox" ${ui.fOpen ? 'open' : ''} id="fBox"><summary class="sq">偽装（一度だけ・誰にも見られないように）</summary>
+      <p class="small">一人を選ぶと、その人の痕跡が現場に「犯行の時刻ごろのもの」として置かれます。疑いをその人へ向けられますが、そばに「新しすぎる」という綻びが残ります。現場の足跡の数とも合わなくなることがあります。あなた自身も、いつもどおり捜査をします。</p>
+      <p class="lab">誰の痕跡を置くか</p><div class="chips">${ppl}</div>
+      <button class="go ghostb" id="forgeGo" ${ui.fv ? '' : 'disabled'}>この人の痕跡を置く</button></details>`;
+  }
+  return `<main class="pad">${head(title)}${forge}
+    <p class="small">${T(P.cur)} までに残った手がかりから、まだ誰も見ていないもの、誰かが見つけて伏せたものの順に、一度に${V.findN === 3 ? '<b>3つ</b>（最後の周）' : '2つ'}まで見つけます。秘密の痕跡には時刻があり、持ち主がその時刻にその部屋にいたことを示します。</p>
+    <div class="mini">${rooms}</div>
+    <button class="go" id="actGo" ${ui.room ? '' : 'disabled'}>${ui.room ? esc(ROOM(ui.room)) + 'を調べる' : '部屋を選んでください'}</button>${inq}</main>`;
 }
 // 犯人の隠蔽工作（一度だけ）：証言から赤丸のあいだに予約し、捜査が始まる瞬間に行う
 function concealBox() {
@@ -502,6 +571,18 @@ function tsuikyu() {
   if (P.sub === 'confront' || P.sub === 'confront-done') return `<main class="pad">${look(`${esc(SHORT(P.conf?.by || ''))}が、${esc(SHORT(P.conf?.person || ''))}に突き付けた。<br>テレビを見てください。`)}</main>`;
   if (P.sub === 'interro') return `<main class="pad">${look(`${esc(SHORT(P.ask?.by || ''))}が、${esc(SHORT(P.ask?.person || ''))}を尋問しています。`)}</main>`;
   const pts = P.points.map((t) => `<li>${esc(t)}</li>`).join('');
+  if (ui.mode === 'confront' && V.oneLie) {
+    const ppl = cast().filter((x) => x.id !== me() && P.lieMarks[x.id] == null).map((x) => `<button class="chip p ${ui.person === x.id ? 'on' : ''}" data-ip="${x.id}">${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
+    const ts = TIMES.slice(1, P.cur + 1).map((t, i) => `<button class="chip ${ui.time === i + 1 ? 'on' : ''}" data-it="${i + 1}">${t}</button>`).join('');
+    const ready = ui.person && ui.time != null;
+    return `<main class="pad">${head('突き付ける', '')}
+      <p class="small">「この人は、この時刻に嘘をついた」と全員の前で指名します。嘘は一人一回なので、当たればその人の嘘の時刻が確定します（本当の居場所は答え合わせまで伏せられます）。一人一回。</p>
+      ${P.lieMarks[me()] == null ? `<p class="warnbox">外したら、あなたが嘘をついた時刻（${esc(V.lieTime || '')}）がテレビに出ます。</p>` : ''}
+      <p class="lab">誰が</p><div class="chips">${ppl}</div><p class="lab">どの時刻に</p><div class="chips">${ts}</div>
+      ${ready ? `<p class="sum">「${esc(SHORT(ui.person))}は、${T(ui.time)} に嘘をついている」</p>` : ''}
+      <button class="go" id="cfGo" ${ready ? '' : 'disabled'}>突き付ける</button>
+      <button class="link" data-mode2="">やめる</button></main>`;
+  }
   if (ui.mode === 'confront') {
     const tr = V.traces.map((c) => `<button class="chip blk ${ui.clue === c.id ? 'on' : ''}" data-tr="${c.id}"><b>${esc(c.room)}</b>　${esc(c.text)}</button>`).join('');
     const ppl = cast().filter((x) => x.id !== me() && !P.exposed.includes(x.id)).map((x) => `<button class="chip p ${ui.person === x.id ? 'on' : ''}" data-ip="${x.id}">${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
@@ -535,7 +616,8 @@ function tsuikyu() {
       ${P.duel.who.includes(me()) ? '<p class="mine">あなたの番です。顔を上げて、説明してください。</p>' : P.duel.judge === me() ? '<p class="mine">あなたが判定役です。どちらの話を信じるか、言ってください。</p>' : ''}</section>`
       : '<p class="small">顔を上げて、テレビの論点について話してください。スマホでするのは、突き付けと「終えてよい」だけです。</p>'}
     <div class="acts">
-      ${P.secrets ? `<button class="go" data-mode2="confront" ${V.usedConf ? 'disabled' : ''}>${V.usedConf ? '突き付けは使った' : '突き付ける'}</button>` : ''}
+      ${V.oneLie ? `<button class="go" data-mode2="confront" ${V.canConfront ? '' : 'disabled'}>${V.usedConf ? '突き付けは使った' : P.cur < 2 ? '突き付けは2周目から' : '突き付ける'}</button>`
+        : P.secrets ? `<button class="go" data-mode2="confront" ${V.usedConf ? 'disabled' : ''}>${V.usedConf ? '突き付けは使った' : '突き付ける'}</button>` : ''}
     </div>
 ${V.ready ? `<p class="mu small center">${P.duel ? '「次の論点へ」' : '「終えてよい」'}を押しました。全員がそろうと次へ進みます。</p>` : `<button class="go ghostb" id="readyGo">${P.duel ? '次の論点へ' : '話し合いを終えてよい'}</button>`}
     <details class="peek"><summary>論点と行動表を見る</summary>${summaryBox(true)}<ol class="pts">${pts || '<li class="mu">目立った食い違いはない</li>'}</ol>${miniTable(P.cur)}</details></main>`;
@@ -593,12 +675,19 @@ function bind() {
   $$('[data-qt]').forEach((b) => b.onclick = () => { ui.qt = +b.dataset.qt; re(); });
   $$('[data-qr]').forEach((b) => b.onclick = () => { ui.qr = b.dataset.qr; re(); });
   $$('[data-qw]').forEach((b) => b.onclick = () => { ui.qw = b.dataset.qw; re(); });
-  const cg = $('#cfGo'); if (cg) cg.onclick = () => { cg.disabled = true; send({ k: 'confront', clueId: ui.clue, person: ui.person }); ui.mode = null; };
+  const cg = $('#cfGo'); if (cg) cg.onclick = () => { cg.disabled = true; send(V.oneLie ? { k: 'confront', person: ui.person, time: ui.time } : { k: 'confront', clueId: ui.clue, person: ui.person }); ui.mode = null; };
+  // 照会（一人一回の嘘の画面）・偽装
+  const ib = $('#inqBox'); if (ib) ib.ontoggle = () => { ui.inqOpen = ib.open; };
+  const iq = $('#inqGo'); if (iq) iq.onclick = () => { iq.disabled = true; send({ k: 'act', kind: 'inquire', person: ui.person, time: ui.time }); ui.person = null; ui.time = null; ui.inqOpen = false; };
+  $$('[data-fv]').forEach((b) => b.onclick = () => { ui.fv = b.dataset.fv; ui.fOpen = true; re(); });
+  const fb = $('#fBox'); if (fb) fb.ontoggle = () => { ui.fOpen = fb.open; };
+  const fg = $('#forgeGo'); if (fg) fg.onclick = () => { fg.disabled = true; send({ k: 'forge', victim: ui.fv }); ui.fv = null; ui.fOpen = false; };
   const kg = $('#askGo'); if (kg) kg.onclick = () => {
     kg.disabled = true;
     send({ k: 'ask', person: ui.person, q: { kind: ui.qk, time: ui.qt, room: ui.qk === 'room' ? ui.qr : null, who: ui.qk === 'saw' ? ui.qw : null } }); ui.mode = null;
   };
   $$('[data-ans]').forEach((b) => b.onclick = () => { $$('[data-ans]').forEach((x) => x.disabled = true); send({ k: 'answer', yes: b.dataset.ans === '1' }); });
+  $$('[data-pq]').forEach((b) => b.onclick = () => { $$('[data-pq]').forEach((x) => x.disabled = true); send({ k: 'pq', who: b.dataset.pq }); });
   // 評決
   $$('[data-vote]').forEach((b) => b.onclick = () => { ui.vote = b.dataset.vote; re(); });
   const vg = $('#voteGo'); if (vg) vg.onclick = () => { if (ui.vote) { vg.disabled = true; send({ k: 'vote', target: ui.vote }); } };

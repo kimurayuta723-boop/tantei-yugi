@@ -106,12 +106,12 @@ export const TRICKS = [
   { id: 'witness',name: '証人を作る',           flaw: '書き加えられた記録は、その人の行動と一か所だけ食い違う' },
 ];
 
-// 難しさは二段。標準＝初めての人がいるとき（手助けあり）、上級＝慣れた集まり（犯人の打つ手が増え、手助けなし）
-// chooseTrick: 犯人が工作を選ぶ / conceal: 隠蔽工作 / types: 事件の型 / assist: 犯人の手引き・探偵の勘・推理ボードの印
+// 難しさは一つ（2026-12-16：上級と共犯をなくした）。
+// oneLie: 全員、夜のうち一度だけ嘘をつく（無実の人は秘密の時刻、犯人は犯行の時刻）。凶器は現場に残り、犯人の落とし物はない
+// types: 事件の型（two＝身代わり一人、double＝身代わり二人）/ assist: 犯人の手引き・探偵の勘・嘘の表の印
 export const DIFFICULTY = {
-  normal: { times: 4, secrets: true, pairs: 1, lines: 2, trick: true, accompliceFrom: 7, decoyVisit: true,
-    chooseTrick: false, conceal: false, types: ['two', 'two', 'double'], assist: true, aloneSecrets: true },
-  hard:   { times: 4, secrets: true, pairs: 2, lines: 2, trick: true, accompliceFrom: 6, decoyVisit: true,
-    chooseTrick: true, conceal: true, types: ['two', 'double', 'witness', 'witness'], assist: false },
+  normal: { times: 4, secrets: true, pairs: 1, trick: false, accompliceFrom: 99, decoyVisit: true,
+    chooseTrick: false, conceal: false, types: ['two', 'two', 'double'], assist: true, aloneSecrets: true, oneLie: true },
 };
+DIFFICULTY.hard = DIFFICULTY.normal;   // 以前の保存データ（上級）は標準として扱う
 DIFFICULTY.easy = DIFFICULTY.normal;   // 以前の保存データ（やさしい）は標準として扱う

@@ -18,8 +18,6 @@
   <p>この端末1台で、CPU を相手に最後まで遊びます。テレビの画面とスマホの画面を並べて出します。通信は使いません。</p>
   <form id="sf" class="join" novalidate>
     <label><span>あなたの名前（8文字まで）</span><input name="name" maxlength="8" value="わたし"></label>
-    <p class="lab">難しさ</p>
-    <div class="seg" id="diff"><button type="button" data-v="normal" class="on">標準</button><button type="button" data-v="hard">上級</button></div>
     <p class="lab">人数（あなた＋CPU）</p>
     <div class="seg" id="total"><button type="button" data-v="5">5人</button><button type="button" data-v="6" class="on">6人</button><button type="button" data-v="7">7人</button><button type="button" data-v="8">8人</button></div>
     <button class="go" type="submit">はじめる（音が出ます）</button>
@@ -39,7 +37,7 @@ f.addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = f.name.value.trim().slice(0, 8) || 'わたし';
   window.TY_FORCE_LOCAL = true;
-  window.TY_SOLO = { name, diff: pick('diff'), total: +pick('total') };
+  window.TY_SOLO = { name, diff: 'normal', total: +pick('total') };
   try { sessionStorage.removeItem('ty-uid'); } catch (x) { }
   document.getElementById('setup').hidden = true;
   document.getElementById('wrap').hidden = false;
