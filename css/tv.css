@@ -702,3 +702,4 @@ html, body { margin: 0; height: 100%; background: #0b1826; overflow: hidden; }
 @keyframes pqstamp { to { opacity: 1; transform: translateX(-50%) scale(1) rotate(-14deg); } }
 #stage .pqv + .foot { margin-top: 12px; font-size: 18px; opacity: .75; }
 #stage .pqq small { margin-left: 14px; font-family: "BIZ UDPGothic", sans-serif; font-size: 18px; opacity: .75; }
+#stage .lt th small.ms { margin-left: 8px; font-family: "BIZ UDPGothic", sans-serif; font-size: 13px; font-weight: 700; color: #b3361f; border: 1px dashed currentColor; padding: 0 4px; vertical-align: 2px; }

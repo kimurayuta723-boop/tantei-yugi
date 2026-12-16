@@ -755,6 +755,19 @@ export function hindsight(c, T = c.testimony, { searches = [], votes = {}, after
         msg = { kind: 'together', text: `あなたは ${TIMES[t]}、${R(c.paths[p][t])}で${N(cul)}と一緒だった。${N(cul)}は「${R(T[cul][t].room)}にいた」と言っていた。` };
       }
     }
+    // 一人一回の嘘：決め手は、犯行の時刻に嘘をついた身代わりを外す痕跡
+    if (!msg && c.oneLie) {
+      const ct = c.crime.time;
+      const dTr = c.clues.filter((cl) => cl.kind === 'secret' && !cl.fake && cl.time === ct && cl.owner !== cul);
+      const s = searches.find((x) => x.by === p && dTr.some((cl) => cl.room === x.room));
+      const cl = s ? dTr.find((x) => x.room === s.room) : dTr[0];
+      const who = cl ? [cl.owner, cl.partner].filter(Boolean).map(N).join('と') : null;
+      const mine = dTr.find((x) => x.owner === p || x.partner === p);
+      if (mine) msg = { kind: 'own', text: `あなたも ${TIMES[ct]} に嘘をついていた。${R(mine.room)}に残ったあなたの痕跡が、あなたを犯人の候補から外す決め手だった。` };
+      else msg = s ? { kind: 'searched', text: `あなたは${R(s.room)}を調べ、${who}の痕跡を見つけていた。${who}の ${TIMES[ct]} の嘘は秘密のためで、外れなかったのは${N(cul)}だけだった。` }
+        : who ? { kind: 'key', text: `決め手は、${R(cl.room)}に残っていた${who}の痕跡（${TIMES[ct]} ごろ）。犯行の時刻に嘘をついた者のうち、痕跡で外れなかったのは誰だったか。` }
+        : { kind: 'key', text: `決め手は、${TIMES[ct]} に嘘をついた者。嘘は一人一回。ほかの時刻に嘘が分かった者は、犯人ではない。` };
+    }
     if (!msg) {
       const s = searches.find((x) => x.by === p && pointing.some((cl) => cl.room === x.room));
       if (s) {

@@ -298,7 +298,7 @@ function miniTable(upto) {
   const n = Math.min(P.nT, upto + 1);
   const m = memo();
   const head = `<tr><th></th>${TIMES.slice(0, n).map((t) => `<th>${t}</th>`).join('')}<th>メモ</th></tr>`;
-  const rows = P.table.map((r) => `<tr class="${P.exposed.includes(r.id) ? 'exp' : ''}"><th>${mark(r.id, 12)}${esc(SHORT(r.id))}${r.id === me() ? '<small>あなた</small>' : ''}${P.stakes[r.id] && !P.exposed.includes(r.id) && P.lieMarks[r.id] == null ? `<small class="sk">秘 ${esc(P.stakes[r.id])}</small>` : ''}</th>
+  const rows = P.table.map((r) => `<tr class="${P.exposed.includes(r.id) ? 'exp' : ''}"><th>${mark(r.id, 12)}${esc(SHORT(r.id))}${r.id === me() ? '<small>あなた</small>' : ''}${P.stakes[r.id] && !P.exposed.includes(r.id) && P.lieMarks[r.id] == null ? `<small class="sk">秘 ${esc(P.stakes[r.id])}</small>` : ''}${arr(P.missed).includes(r.id) ? '<small class="sk">外れ</small>' : ''}</th>
     ${r.rows.slice(0, n).map((x, t) => `<td class="${P.lieMarks[r.id] === t && x.room ? 'lie' : ''}">${x.room ? `<b>${esc(x.room)}</b><small>${x.saw.length ? esc(x.saw.join('・')) : '一人'}</small>` : ''}</td>`).join('')}
     <td>${r.id === me() ? '' : `<button class="memo m${MEMO.indexOf(m[r.id] || '？')}" data-memo="${r.id}">${m[r.id] || '？'}</button>`}</td></tr>`).join('');
   return `<div class="mt-wrap"><table class="mt">${head}${rows}</table></div><p class="mu small">メモは自分のスマホにだけ残ります。押すたびに「？・怪・白」が変わります。</p>`;
@@ -389,10 +389,10 @@ const SCREENS = {
   secrets() { return `<main class="pad">${look('テレビに、最後まで守られた秘密が出ています。')}</main>`; },
   result() {
     const r = V.result; if (!r) return look('結果を待っています。');
-    const st = r.secret === 'kept' ? '<span class="st keep">秘密を守った</span>' : r.secret === 'exposed' ? '<span class="st exp">秘密が崩れた</span><small>暴かれた</small>' : r.secret === 'told' ? '<span class="st exp">秘密が崩れた</span><small>自分で話した</small>' : '';
+    const st = (r.missed ? '<small>突き付けを外した</small>' : '') + (r.secret === 'kept' ? '<span class="st keep">秘密を守った</span>' : r.secret === 'exposed' ? '<span class="st exp">秘密が崩れた</span><small>暴かれた</small>' : r.secret === 'told' ? '<span class="st exp">秘密が崩れた</span><small>自分で話した</small>' : '');
     return `<main class="pad">${head('結果', '')}
       <section class="res ${r.win ? 'win' : ''}"><p class="kick">${SIDE_NAME[r.side]}</p><h3>${r.tier === 'perfect' ? '完勝' : r.win ? '勝ち' : '負け'}</h3>${st}
-        ${r.win && r.tier !== 'perfect' && r.secret ? '<p class="small">秘密も守り切れば、完勝でした。</p>' : ''}</section>
+        ${r.win && r.tier !== 'perfect' ? `<p class="small">${r.missed ? '突き付けを外していなければ、完勝でした。' : r.secret ? '秘密も守り切れば、完勝でした。' : ''}</p>` : ''}</section>
       <section class="box"><p class="kick">見落とした瞬間</p><p>${esc(V.hind || '')}</p></section>
       <p class="mu small">犯人は ${esc(FULL(V.culprit))} でした。</p></main>`;
   },
@@ -577,7 +577,7 @@ function tsuikyu() {
     const ready = ui.person && ui.time != null;
     return `<main class="pad">${head('突き付ける', '')}
       <p class="small">「この人は、この時刻に嘘をついた」と全員の前で指名します。嘘は一人一回なので、当たればその人の嘘の時刻が確定します（本当の居場所は答え合わせまで伏せられます）。一人一回。</p>
-      ${P.lieMarks[me()] == null ? `<p class="warnbox">外したら、あなたが嘘をついた時刻（${esc(V.lieTime || '')}）がテレビに出ます。</p>` : ''}
+      <p class="warnbox">外すと、テレビに「外れ」と出て、あなたは完勝できなくなります（勝ち負けには関係しません）。嘘の時刻は明かされません。</p>
       <p class="lab">誰が</p><div class="chips">${ppl}</div><p class="lab">どの時刻に</p><div class="chips">${ts}</div>
       ${ready ? `<p class="sum">「${esc(SHORT(ui.person))}は、${T(ui.time)} に嘘をついている」</p>` : ''}
       <button class="go" id="cfGo" ${ready ? '' : 'disabled'}>突き付ける</button>

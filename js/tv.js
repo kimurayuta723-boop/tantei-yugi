@@ -51,7 +51,7 @@ const fresh = (keep = {}) => ({
   players: keep.players || [], wins: keep.wins || {}, perfect: keep.perfect || {}, tipsSeen: keep.tipsSeen || {}, online: [],
   c: null, seat: {}, who: {}, base: [], T: {}, said: {}, cur: 0, turn: 0, tStart: 0, got: {}, house: {},
   acts: {}, published: [], seen: {}, inquired: {}, concealed: false, searches: [],
-  exposed: [], exposedAt: {}, lieMarks: {}, usedConf: {}, usedAsk: {}, conf: null, ask: null, paused: 0, points: [], cpuLine: null,
+  exposed: [], exposedAt: {}, lieMarks: {}, missed: [], usedConf: {}, usedAsk: {}, conf: null, ask: null, paused: 0, points: [], cpuLine: null,
   votes: {}, ballots: [], shownBallots: 0, judge: null, deadline: 0, gogaiV: null,
   draft: {}, ready: {}, runoff: null, firstTally: null, runoffDone: false, trickChosen: false, stakeShown: {}, stakeAt: {}, concealPlan: null, concealDone: null,
 });
@@ -227,7 +227,7 @@ const TIPS = {
   check: ['赤い線と番号', '同じ時刻の証言どうしの食い違い。点線の丸は、誰かが「見た」と言った位置。誰かが嘘をついている。ただし、犯人とは限らない。'],
   investigate: ['捜査', '部屋を一つ選んで調べる。一度に見つかるのは2つまで。見つけた物は、公開しても伏せてもよい。一度だけ、誰かが前の時刻に誰と一緒だったかを照会できる（結果は自分だけ）。'],
   findings: ['報告', '何も公開しなかった人は、「何も見つからなかった」か「見つけたが言えない」のどちらかを名乗る。はったりかもしれない。'],
-  tsuikyu: ['追及と突き付け', '論点について話す。2周目からは、スマホで「この人は、この時刻に嘘をついた」と突き付けられる。当たれば嘘の印が付き、外すと自分の嘘の時刻が出る。一人一回。'],
+  tsuikyu: ['追及と突き付け', '論点について話す。2周目からは、スマホで「この人は、この時刻に嘘をついた」と突き付けられる。当たれば嘘の印が付く。外すと「外れ」と出て、完勝はなくなる。一人一回。'],
   discuss: ['最後の話し合い', 'このあと、犯人だと思う一人に投票する。最多票の一人が逮捕される。'],
   runoff: ['決選投票', '票が並んだ人の弁明を聞き、その中から一人を選び直す。もう一度並べば、逮捕はない。'],
 };
@@ -813,9 +813,10 @@ function startLieConfront(ch, a) {
     S.lieMarks = { ...S.lieMarks, [a.person]: t };
     // 秘密の時刻の嘘が見破られた：秘密は崩れたことになる（中身は答え合わせまで伏せる）
     if (S.c.secrets[a.person] && !S.exposed.includes(a.person)) { S.exposed.push(a.person); S.exposedAt = { ...(S.exposedAt || {}), [a.person]: S.cur }; }
-  } else if (S.lieMarks[ch] == null) {
-    S.conf.stake = lieT(ch);
-    S.lieMarks = { ...S.lieMarks, [ch]: lieT(ch) };
+  } else {
+    // 外れ：嘘の時刻は明かさない（わざと外して潔白を示せないように）。完勝の権利だけを失う
+    S.missed = [...new Set([...(S.missed || []), ch])];
+    S.missedAt = { ...(S.missedAt || {}), [ch]: S.cur };
   }
   pauseTimer();
   S.sub = 'confront'; seq++; save(); render(); pushAll();
@@ -963,7 +964,7 @@ function lieTable(upto) {
       const ng = ks.some((k) => k.time === t && k.people.includes(ch)) ? ' kc' : '';
       cells.push(`<td class="${cls}${ng}">${esc(RS(room))}${mk}</td>`);
     }
-    return `<tr><th>${mark(ch, 18)} ${esc(SHORT(ch))}</th>${cells.join('')}</tr>`;
+    return `<tr><th>${mark(ch, 18)} ${esc(SHORT(ch))}${(S.missed || []).includes(ch) ? '<small class="ms">外れ</small>' : ''}</th>${cells.join('')}</tr>`;
   }).join('');
   return `<h2>嘘の表<small>嘘は一人一回</small></h2>
     <table class="lt"><thead><tr><th></th>${TIMES.slice(1, c.nT).map((t, i) => `<th class="${i + 1 > n ? 'nx' : ''}">${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
@@ -1061,6 +1062,8 @@ function endVote() {
   const ro = revealOrder(S.votes, makeRng(Date.now() & 0xffff));
   S.ballots = ro.ballots; S.shownBallots = 0;
   S.judge = judgeGame(S.c, S.votes, { exposed: S.exposed, T: S.T });
+  // 突き付けを外した人は、勝っても完勝にならない
+  for (const ch of S.missed || []) { const r = S.judge.result[ch]; if (r) { r.missed = true; if (r.tier === 'perfect') r.tier = 'win'; } }
   go('reveal');
   runReveal(seq);
 }
@@ -1100,7 +1103,8 @@ async function runTruth(my) {
 }
 const keptSecrets = () => S.c.cast.filter((ch) => S.c.secrets[ch] && !S.exposed.includes(ch));
 // 判子は二種：守った／崩れた（崩れた理由は小さく添える）
-const stampOf = (ch) => { const k = S.judge?.result?.[ch]?.secret; return k === 'kept' ? '<span class="st keep">秘密を守った</span>' : k === 'exposed' ? '<span class="st exp">秘密が崩れた</span><small class="why">暴かれた</small>' : k === 'told' ? '<span class="st exp">秘密が崩れた</span><small class="why">自分で話した</small>' : ''; };
+const stampOf = (ch) => (S.judge?.result?.[ch]?.missed ? '<small class="why">突き付けを外した</small>' : '') + stampOf0(ch);
+const stampOf0 = (ch) => { const k = S.judge?.result?.[ch]?.secret; return k === 'kept' ? '<span class="st keep">秘密を守った</span>' : k === 'exposed' ? '<span class="st exp">秘密が崩れた</span><small class="why">暴かれた</small>' : k === 'told' ? '<span class="st exp">秘密が崩れた</span><small class="why">自分で話した</small>' : ''; };
 function revealText(ch) {
   const sec = S.c.secrets[ch]; if (!sec) return '';
   const R = SECRET_REVEALS[sec.id] || {};
@@ -1183,6 +1187,7 @@ function pushAll() {
     points: S.phase === 'tsuikyu' ? S.points.map((p) => p.text) : [],
     exposed: S.exposed,
     lieMarks: S.lieMarks || {},
+    missed: S.missed || [],
     pq: S.phase === 'practice' && S.pq && ['pquiz', 'pqdone'].includes(S.sub) ? { a: S.pq.a, b: S.pq.b, liar: S.sub === 'pqdone' ? S.pq.liar : null } : null,
     stakes: Object.fromEntries(Object.entries(S.stakeShown || {}).map(([p, t]) => [p, TIMES[t]])),
     summary: c ? summaries() : [],
@@ -1210,6 +1215,8 @@ function summaries() {
     else lines.push('公開された手がかりはない');
     const ex = Object.entries(S.exposedAt || {}).filter(([, tt]) => tt === t).map(([p]) => SHORT(p));
     if (ex.length) lines.push(DIF().oneLie ? `嘘を見破られた：${ex.join('・')}` : `暴かれた秘密：${ex.join('・')}`);
+    const ms = Object.entries(S.missedAt || {}).filter(([, tt]) => tt === t).map(([p]) => SHORT(p));
+    if (ms.length) lines.push(`突き付けを外した：${ms.join('・')}`);
     const sk = Object.entries(S.stakeAt || {}).filter(([, tt]) => tt === t).map(([p]) => `${SHORT(p)}（${TIMES[S.stakeShown[p]]}）`);
     if (sk.length) lines.push(`突き付けを外し、秘密の時刻が明かされた：${sk.join('・')}`);
     out.push({ time: TIMES[t], lines });
@@ -1802,7 +1809,7 @@ function lieConfrontView() {
     <div class="cf-line ${sh}" id="cfLine"><small>${TIMES[f.time]} の証言</small><p id="cfQuote">${done ? esc(`「${f.quote}」`) : ''}</p></div>
     ${f.hit ? `<div class="cf-stamp ${sh}" id="cfStamp"><span>嘘</span><small>${TIMES[f.time]}</small></div>
       <div class="cf-reject cf-hit ${sh}" id="cfExpose"><b>${esc(CONFRONT.hit.replace('{who}', SHORT(p)).replace('{time}', TIMES[f.time]))}</b><p>${esc(CONFRONT.hitSub)}</p></div>`
-      : `<div class="cf-reject ${sh}" id="cfReject"><b>${esc(CONFRONT.rejected)}</b><p>${esc(CONFRONT.rejectedSub.replace('{who}', SHORT(p)).replace('{time}', TIMES[f.time]))}</p>${f.stake != null ? `<p class="stake">${esc(CONFRONT.stake.replace('{by}', SHORT(by)).replace('{time}', TIMES[f.stake]))}</p>` : ''}</div>`}
+      : `<div class="cf-reject ${sh}" id="cfReject"><b>${esc(CONFRONT.rejected)}</b><p>${esc(CONFRONT.rejectedSub.replace('{who}', SHORT(p)).replace('{time}', TIMES[f.time]))}</p><p class="stake">${esc(CONFRONT.missOne.replace('{by}', SHORT(by)))}</p></div>`}
   </div>`;
 }
 function confrontView() {
