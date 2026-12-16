@@ -1,7 +1,7 @@
 // 探偵遊戯 スマホ
 // テレビから届く公開の情報（P）と、自分だけの情報（V）で画面を組み立て、操作をテレビへ送る。
 import { createNet } from './net.js';
-import { esc, SHORT, FULL, ROLE, ROOM, portrait, mark, MINI, ALL_ROOMS, SEARCH_ROOMS, DIFF_NAME, SIDE_NAME, TIMES, fmtSec } from './common.js';
+import { esc, SHORT, FULL, ROLE, ROOM, portrait, mark, MINI, ALL_ROOMS, SEARCH_ROOMS, DIFF_NAME, SIDE_NAME, TIMES, fmtSec, DET } from './common.js';
 import { CHARACTERS } from './engine/data.js';
 import { PUBLIC } from './engine/texts.js';
 
@@ -28,7 +28,7 @@ async function boot() {
 // Firebase は空の配列を保存しないので、届いたときに補う
 const arr = (x) => (Array.isArray(x) ? x : x && typeof x === 'object' ? Object.values(x) : []);
 function fixPub(p) {
-  p.runoff = arr(p.runoff); p.stakes = p.stakes || {}; p.lieMarks = p.lieMarks || {};
+  p.runoff = arr(p.runoff); p.stakes = p.stakes || {}; p.lieMarks = p.lieMarks || {}; p.pickList = arr(p.pickList);
   if (p.phase !== 'meet' && typeof ui !== 'undefined') ui.introDone = false;
   p.published = arr(p.published); p.cast = arr(p.cast); p.names = arr(p.names); p.order = arr(p.order); p.points = arr(p.points); p.exposed = arr(p.exposed);
   p.summary = arr(p.summary).map((x) => ({ time: x.time, lines: arr(x.lines) }));
@@ -45,6 +45,7 @@ function fixPriv(v) {
   if (v.path) v.path = arr(v.path);
   if (v.act) { v.act.found = arr(v.act.found); v.act.pub = arr(v.act.pub); }
   if (v.trueRow) v.trueRow.saw = arr(v.trueRow.saw);
+  v.slots = arr(v.slots).map((x) => ({ ...x, found: arr(x.found), sawNames: arr(x.sawNames) }));
   v.traces = arr(v.traces); v.ownClues = arr(v.ownClues); v.voteOpts = arr(v.voteOpts); v.forgeOpts = arr(v.forgeOpts);
   if (v.act && v.act.kind === 'inquire') v.act.sawNames = arr(v.act.sawNames);
   if (v.show) {
@@ -97,11 +98,11 @@ function topbar() {
     <img src="${portrait(V.ch)}" alt="">
     <div><b>${mark(V.ch, 18)} ${esc(FULL(V.ch))}</b><small>${esc(ROLE(V.ch))}</small></div>
   </header>
-  <nav class="tabs">${tab('game', '進行')}${tab('role', '役と秘密')}${tab('rec', '本当の記録')}${tab('ev', '証拠')}</nav>
-  ${ui.tab === 'role' || ui.tab === 'rec' ? `<button class="showsw" id="showSw">人に見せる用に切り替える</button>` : ''}`;
+  <nav class="tabs">${V.det ? `${tab('game', '進行')}${tab('role', '探偵の手帳')}${tab('ev', '証拠')}` : `${tab('game', '進行')}${tab('role', '役と秘密')}${tab('rec', '本当の記録')}${tab('ev', '証拠')}`}</nav>
+  ${!V.det && (ui.tab === 'role' || ui.tab === 'rec') ? `<button class="showsw" id="showSw">人に見せる用に切り替える</button>` : ''}`;
 }
 // 自分の操作を待っている画面か（ほかのタブを見ているときに印を出す）
-const needsMe = () => P && ((P.phase === 'practice' && P.pq && !P.pq.liar && !V.pqMine) || (P.phase === 'meet' && P.introNow === me() && !ui.introDone) || !!V.trickChoice || (P.phase === 'testimony' && V.myTurn && !V.sent) || (P.phase === 'investigate' && !(V.act && V.act.done)) || (P.phase === 'vote' && !V.vote) || !!V.asked);
+const needsMe = () => P && V.det ? !!(V.canSearch && ['testimony', 'pick', 'investigate'].includes(P.phase)) || (P.phase === 'pick') || (P.phase === 'deduce' && P.sub !== 'rebut') || (P.phase === 'vote' && !V.vote) || (P.phase === 'practice' && P.pq && !P.pq.liar && !V.pqMine) : P && ((P.phase === 'practice' && P.pq && !P.pq.liar && !V.pqMine) || (P.phase === 'meet' && P.introNow === me() && !ui.introDone) || !!V.trickChoice || (P.phase === 'testimony' && V.myTurn && !V.sent) || (P.phase === 'investigate' && !(V.act && V.act.done)) || (P.phase === 'vote' && !V.vote) || !!V.asked);
 const timer = () => P && P.deadline ? `<span class="tm" id="tm">残り ${fmtSec(left())}</span>` : '';
 const head = (title, right = '') => `<div class="ph"><h2>${esc(title)}</h2>${right || timer()}</div>`;
 const look = (msg) => `<div class="look"><p>${msg}</p></div>`;
@@ -129,6 +130,7 @@ function roleCard() {
   </section>${trick}${pnote}
   <section class="box"><p class="kick">当主との因縁</p><p>${esc(V.tie || '')}</p>
     <p class="mu small">全員に、こうした因縁があります。話し合いで匂わせても、隠しても構いません。</p></section>
+  ${V.decoy ? `<p class="warnbox">あなたの嘘の時刻は、犯行があったと思われる時刻と重なります。犯人と同じ時刻に嘘をつくので、疑われやすい立場です。痕跡が見つかれば疑いは晴れます。</p>` : ''}
   ${sec ? `<section class="secret ${V.exposed ? 'exp' : ''}">
     <p class="kick">あなたの秘密${V.exposed ? '<span class="st exp">秘密が崩れた</span>' : ''}</p>
     <h3>${esc(sec.name)}</h3>
@@ -219,6 +221,7 @@ function render() {
   const f = SCREENS[P.phase] || (() => look('テレビを見てください。'));
   let body;
   if (P.phase === 'lobby' || !V.seated) body = f();
+  else if (V.det) body = topbar() + (ui.tab === 'role' ? `<main class="pad">${detRoleCard()}</main>` : ui.tab === 'ev' ? evidenceTab() : nowBar() + (DSCREENS[P.phase] || f)());
   else if (ui.tab === 'role') body = topbar() + `<main class="pad">${roleCard()}</main>`;
   else if (ui.tab === 'rec') body = topbar() + recordTab();
   else if (ui.tab === 'ev') body = topbar() + evidenceTab();
@@ -233,6 +236,16 @@ const T = (i) => TIMES[i] || '';
 // いまやること：その場面で自分がすることを一行で
 function nowLine() {
   const ph = P.phase, sub = P.sub;
+  if (V.det) {
+    if (ph === 'meet') return '自己紹介を聞く。あなたは探偵（容疑者ではない）';
+    if (ph === 'testimony') return V.canSearch ? '証言を待つあいだに、部屋を一つ調べる' : '読み上げを聞き、食い違いを探す';
+    if (ph === 'pick') return '対決させる組を選ぶ（二つまで）';
+    if (ph === 'investigate') return V.canSearch ? `部屋を調べるか、記録を照会する（この周あと${V.slotsLeft}回）` : '容疑者の捜査を待つ';
+    if (ph === 'tsuikyu') return P.duel ? 'あなたが判定役。どちらを信じるか言う' : V.canConfront ? '問い詰める。嘘の時刻が分かったら突き付ける' : '問い詰める。済んだら「終えてよい」';
+    if (ph === 'discuss') return '容疑者に話を聞き、推理を組み立てる';
+    if (ph === 'deduce') return sub === 'name' ? '犯人だと思う一人を名指しする' : sub === 'talk' ? '推理を語る。語り終えたら押す' : '名指しした人の反論を聞く';
+    if (ph === 'vote') return V.vote ? '開票を待つ' : '犯人だと思う一人に投票する（全員一票）';
+  }
   if (V.trickChoice) return '工作を一つ選ぶ（誰にも見られないように）';
   switch (ph) {
     case 'meet': return P.introNow === me() && !ui.introDone ? '台本を声に出して読み、「読み終えた」を押す' : '自己紹介を聞く。自分の役と秘密は、人に見られないように読む';
@@ -362,6 +375,13 @@ const SCREENS = {
   },
   check() { return `<main class="pad">${head(`${T(P.cur)} の証言が出そろった`, '')}${miniTable(P.cur)}</main>`; },
   investigate() { return investigate(); },
+  pick() { return `<main class="pad">${head(`${T(P.cur)} の食い違い`, '')}${look('探偵が、対決させる組を選んでいます。')}${miniTable(P.cur)}</main>`; },
+  deduce() {
+    const n = P.deduce?.named;
+    if (P.sub === 'name') return `<main class="pad">${look('探偵が、犯人だと思う一人を選んでいます。')}</main>`;
+    if (P.sub === 'talk') return `<main class="pad">${head('推理披露', '')}${look(n === me() ? '探偵が、あなたを犯人だと名指ししました。推理を聞き、このあと反論してください。' : `探偵が${esc(SHORT(n))}を名指ししました。推理を聞いてください。`)}</main>`;
+    return `<main class="pad">${head('反論', '')}${look(n === me() ? 'あなたの番です。顔を上げて、探偵の推理に反論してください。' : `${esc(SHORT(n))}の反論を聞いてください。このあと、全員一票で投票します。`)}</main>`;
+  },
   findings() { return `<main class="pad">${head('捜査の報告', '')}${actSummary()}${look('テレビで、みんなの捜査の結果を確かめてください。')}</main>`; },
   event() { return `<main class="pad">${look('……何かが起きた。<br>テレビを見てください。')}</main>`; },
   tsuikyu() { return tsuikyu(); },
@@ -394,6 +414,84 @@ const SCREENS = {
       <section class="res ${r.win ? 'win' : ''}"><p class="kick">${SIDE_NAME[r.side]}</p><h3>${r.tier === 'perfect' ? '完勝' : r.win ? '勝ち' : '負け'}</h3>${st}
         ${r.win && r.tier !== 'perfect' ? `<p class="small">${r.missed ? '突き付けを外していなければ、完勝でした。' : r.secret ? '秘密も守り切れば、完勝でした。' : ''}</p>` : ''}</section>
       <section class="box"><p class="kick">見落とした瞬間</p><p>${esc(V.hind || '')}</p></section>
+      <p class="mu small">犯人は ${esc(FULL(V.culprit))} でした。</p></main>`;
+  },
+};
+
+/* ---------- 探偵の画面 ---------- */
+function detRoleCard() {
+  return `<section class="role detective"><p class="kick">あなたの役</p><h3>探偵</h3><p>${esc(V.roleText || '')}</p></section>
+    ${V.canDecline ? `<section class="box"><p class="kick">くじの引き直し</p><p class="small">探偵を引き受けられないときは、一度だけ別の人に替われます。替わると、その人の容疑者の役をあなたが受け継ぎます。</p><button class="go ghostb" id="declineGo">探偵を替わってもらう</button></section>` : ''}
+    <section class="box"><p class="kick">探偵の手番（毎周）</p><ul class="dl">
+      <li><b>捜査</b>　部屋を2回調べられる（証言のあいだから捜査の終わりまで）。2回目は記録の照会にしてもよい。見つけた物はすべて公開される</li>
+      <li><b>尋問</b>　読み上げのあと、対決させる組を二つまで選ぶ。対決では判定役</li>
+      <li><b>突き付け</b>　2周目から各周1回。「この人は、この時刻に嘘をついた」</li>
+      <li><b>推理披露</b>　最後に犯人だと思う一人を名指しし、理由を語る。投票は全員一票</li></ul></section>
+    ${detLog()}`;
+}
+function detLog() {
+  if (!V.slots.length) return '';
+  const li = V.slots.map((x) => x.kind === 'inquire'
+    ? `<li><b>${T(P.cur === x.t ? x.t : x.t)}の周　照会</b>${esc(SHORT(x.person))}は ${T(x.time)} に、${x.sawNames.length ? esc(x.sawNames.join('・')) + 'と一緒だった' : '誰とも一緒ではなかった'}</li>`
+    : `<li><b>${T(x.t)}の周　${esc(x.room)}</b>${x.found.length ? x.found.map((f) => esc(f.text)).join('<br>') : '新しいものは見つからなかった'}${x.known ? `<small>（公開済みの手がかりが${x.known}件）</small>` : ''}</li>`).join('');
+  return `<section class="box"><p class="kick">あなたの捜査の記録</p><ul class="ev">${li}</ul></section>`;
+}
+// 探偵の捜査：部屋を選ぶ。照会は捜査の時間だけ（2回目として）
+function detSearchBox(allowInq) {
+  if (!V.canSearch) return `<p class="mu small">この周の捜査は済みました。</p>`;
+  const rooms = ALL_ROOMS.map((r) => { const [x, y, w, h] = MINI[r]; return `<button class="mr btn ${ui.room === r ? 'on' : ''}" data-sroom="${r}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><span>${ROOM(r)}</span></button>`; }).join('');
+  let inq = '';
+  if (allowInq && P.cur >= 2) {
+    const ppl = cast().map((x) => `<button class="chip p ${ui.person === x.id ? 'on' : ''}" data-ip="${x.id}">${mark(x.id, 14)}${esc(SHORT(x.id))}</button>`).join('');
+    const ts = TIMES.slice(1, P.cur).map((t, i) => `<button class="chip ${ui.time === i + 1 ? 'on' : ''}" data-it="${i + 1}">${t}</button>`).join('');
+    inq = `<details class="box" ${ui.inqOpen ? 'open' : ''} id="inqBox"><summary class="sq">代わりに、記録を照会する</summary>
+      <p class="small">一人が前の時刻に本当は誰と一緒にいたかが、あなたにだけ分かります（部屋は分かりません）。</p>
+      <p class="lab">誰の</p><div class="chips">${ppl}</div><p class="lab">どの時刻</p><div class="chips">${ts}</div>
+      <button class="go ghostb" id="dInqGo" ${ui.person && ui.time != null ? '' : 'disabled'}>照会する</button></details>`;
+  }
+  return `<p class="small">この周はあと${V.slotsLeft}回。一度に${V.findN === 3 ? '3つ' : '2つ'}まで見つかり、見つけた物はすべて公開されます。</p>
+    <div class="mini">${rooms}</div>
+    <button class="go" id="dSearchGo" ${ui.room ? '' : 'disabled'}>${ui.room ? esc(ROOM(ui.room)) + 'を調べる' : '部屋を選んでください'}</button>${inq}`;
+}
+const DSCREENS = {
+  practice() { return P.pq ? SCREENS.practice() : `<main class="pad">${look('練習の回です。テレビで、矛盾の見つけ方を確かめてください。探偵のあなたも、練習の突き付けに参加できます。')}</main>`; },
+  meet() { return `<main class="pad">${detRoleCard()}</main>`; },
+  testimony() {
+    return `<main class="pad">${head(`${T(P.cur)} の証言`)}${detSearchBox(false)}${detLog()}<details class="peek"><summary>ここまでの証言を見る</summary>${miniTable(P.cur)}</details></main>`;
+  },
+  pick() {
+    const items = P.pickList.map((k) => `<button class="chip blk ${(ui.pick || []).includes(k.i) ? 'on' : ''}" data-pk="${k.i}"><b>${k.i + 1}</b>　${mark(k.a, 14)}${esc(SHORT(k.a))}（${esc(k.ra)}）と ${mark(k.b, 14)}${esc(SHORT(k.b))}（${esc(k.rb)}）</button>`).join('');
+    return `<main class="pad">${head('対決させる組を選ぶ')}
+      <p class="small">テレビの赤い線の組です。二つまで選ぶと、追及の時間に対決として大きく扱われ、あなたが判定役になります。選ばなければ、上から自動で選ばれます。</p>
+      <div class="chips col">${items}</div>
+      <button class="go" id="pickGo">${(ui.pick || []).length ? `この${ui.pick.length}組にする` : '自動で選ぶ'}</button>
+      ${V.canSearch ? `<details class="box"><summary class="sq">いまのうちに部屋を調べる</summary>${detSearchBox(false)}</details>` : ''}
+      ${miniTable(P.cur)}</main>`;
+  },
+  investigate() {
+    return `<main class="pad">${head(`捜査　${T(P.cur)}`)}${detSearchBox(true)}${detLog()}</main>`;
+  },
+  tsuikyu() { return tsuikyu(); },
+  discuss() {
+    const list = (P.published || []).map((x) => `<li><b>${esc(ROOM(x.room))}</b>${esc(x.text)}${x.kind === 'secret' ? '<span class="tag">秘密の痕跡</span>' : ''}</li>`).join('');
+    return `<main class="pad">${head('最後の話し合い')}${V.hint ? `<section class="box trickbox"><p class="kick">巡査の気づき（あなたにだけ）</p><p>${esc(V.hint)}</p></section>` : ''}${summaryBox()}${miniTable(P.nT - 1)}
+      <section class="box"><p class="kick">公開された手がかり</p><ul class="ev">${list || '<li class="mu">なし</li>'}</ul></section>${detLog()}
+      ${V.ready ? '<p class="mu small center">「終えてよい」を押しました。全員がそろうと推理披露へ進みます。</p>' : '<button class="go ghostb" id="readyGo">話し合いを終えてよい</button>'}</main>`;
+  },
+  deduce() {
+    if (P.sub === 'name') {
+      const opts = cast().map((x) => `<button class="pick ${ui.vote === x.id ? 'on' : ''}" data-vote="${x.id}"><img src="${portrait(x.id)}" alt=""><b>${mark(x.id, 16)} ${esc(SHORT(x.id))}</b><small>${x.cpu ? 'CPU' : esc(x.player)}</small></button>`).join('');
+      return `<main class="pad">${head('推理披露')}<p>犯人だと思う一人を名指ししてください。テレビに大きく出て、あなたが理由を語ります（60秒）。そのあと、名指しされた人が反論します。</p>
+        <div class="picks">${opts}</div><button class="go" id="nameGo" ${ui.vote ? '' : 'disabled'}>${ui.vote ? esc(SHORT(ui.vote)) + 'を名指しする' : '一人を選んでください'}</button></main>`;
+    }
+    if (P.sub === 'talk') return `<main class="pad">${head('推理披露')}<p>テレビの前で、なぜ${esc(SHORT(P.deduce?.named || ''))}が犯人だと考えるのかを語ってください。</p><button class="go" id="dedGo">語り終えた</button>${summaryBox()}${miniTable(P.nT - 1)}</main>`;
+    return `<main class="pad">${look(`${esc(SHORT(P.deduce?.named || ''))}の反論を聞いてください。このあと、全員一票で投票します。`)}</main>`;
+  },
+  result() {
+    const r = V.result; if (!r) return look('結果を待っています。');
+    return `<main class="pad">${head('結果', '')}
+      <section class="res ${r.win ? 'win' : ''}"><p class="kick">探偵</p><h3>${r.tier === 'perfect' ? '完勝' : r.win ? '勝ち' : '負け'}</h3>${r.hitCulprit ? '<span class="st keep">犯人の嘘を見破った</span>' : ''}</section>
+      <section class="box"><p class="kick">ふり返り</p><p>${esc(V.hind || '')}</p></section>
       <p class="mu small">犯人は ${esc(FULL(V.culprit))} でした。</p></main>`;
   },
 };
@@ -445,7 +543,7 @@ function oneLieForm() {
     <p class="small">押すと下の欄に入ります。見た人は空欄になるので、必要なら足してください。</p>
     <div class="chips">${V.guide.map((g) => `<button class="chip" data-guide="${g.room}">${esc(g.name)}に一人でいた<small>（${esc(g.why)}）</small></button>`).join('')}</div></section>` : '';
   const seen = V.secret && arr(V.secret.seen).length ? `${esc(arr(V.secret.seen).join('・'))}に見られているので、その人の証言と食い違います。` : '';
-  const why = V.side === 'culprit' ? '犯行の時刻です' : 'あなたの秘密の時刻です';
+  const why = V.side === 'culprit' ? '犯行の時刻です' : V.decoy ? 'あなたの秘密の時刻です。犯行があったと思われる時刻と重なるので、疑われやすくなります' : 'あなたの秘密の時刻です';
   const msg = lieNow
     ? `<p class="warnbox">${T(P.cur)} は、あなたが嘘をつく時刻です（${why}）。嘘は一人一回。本当のこと（${esc(ROOM(tr.room))}・${tr.saw.length ? esc(tr.saw.map(SHORT).join('・')) + 'と一緒' : '一人'}）と違う内容にしてください。部屋を偽るのがふつうですが、部屋はそのままで「誰と一緒だったか」だけ偽ってもかまいません。${seen}${V.draftLie ? '初回なので、嘘の一例をはじめから入れてあります。' : ''}${V.secret && V.secret.cover && V.side !== 'culprit' ? `<br>例：${esc(V.secret.cover)}` : ''}</p>`
     : `<p class="small">${T(P.cur)} は、本当のことを言う時刻です。嘘は一人一回で、あなたの嘘は ${esc(V.lieTime || '')}。内容を確かめて送ってください。</p>`;
@@ -576,8 +674,8 @@ function tsuikyu() {
     const ts = TIMES.slice(1, P.cur + 1).map((t, i) => `<button class="chip ${ui.time === i + 1 ? 'on' : ''}" data-it="${i + 1}">${t}</button>`).join('');
     const ready = ui.person && ui.time != null;
     return `<main class="pad">${head('突き付ける', '')}
-      <p class="small">「この人は、この時刻に嘘をついた」と全員の前で指名します。嘘は一人一回なので、当たればその人の嘘の時刻が確定します（本当の居場所は答え合わせまで伏せられます）。一人一回。</p>
-      <p class="warnbox">外すと、テレビに「外れ」と出て、あなたは完勝できなくなります（勝ち負けには関係しません）。嘘の時刻は明かされません。</p>
+      <p class="small">「この人は、この時刻に嘘をついた」と全員の前で指名します。嘘は一人一回なので、当たればその人の嘘の時刻が確定し、ほかの時刻は本当だと分かります（本当の居場所は答え合わせまで伏せられます）。犯人の、犯行の時刻の嘘を当てれば、あなたの完勝の条件になります。</p>
+      <p class="warnbox">外すと、テレビに「外れ」と出ます（勝ち負けには関係しません）。この周の突き付けは、これで終わりです。</p>
       <p class="lab">誰が</p><div class="chips">${ppl}</div><p class="lab">どの時刻に</p><div class="chips">${ts}</div>
       ${ready ? `<p class="sum">「${esc(SHORT(ui.person))}は、${T(ui.time)} に嘘をついている」</p>` : ''}
       <button class="go" id="cfGo" ${ready ? '' : 'disabled'}>突き付ける</button>
@@ -613,11 +711,10 @@ function tsuikyu() {
   }
   return `<main class="pad">${head(`${T(P.cur)} の追及`)}
     ${P.duel ? `<section class="box duelbox"><p class="kick">対決　${P.duel.i}／${P.duel.n}</p><p>${esc(P.duel.text)}</p>
-      ${P.duel.who.includes(me()) ? '<p class="mine">あなたの番です。顔を上げて、説明してください。</p>' : P.duel.judge === me() ? '<p class="mine">あなたが判定役です。どちらの話を信じるか、言ってください。</p>' : ''}</section>`
-      : '<p class="small">顔を上げて、テレビの論点について話してください。スマホでするのは、突き付けと「終えてよい」だけです。</p>'}
+      ${P.duel.who.includes(me()) ? '<p class="mine">あなたの番です。顔を上げて、探偵に説明してください。</p>' : P.duel.judge === me() ? '<p class="mine">探偵のあなたが判定役です。二人に問いを重ね、どちらの話を信じるか言ってください。</p>' : ''}</section>`
+      : `<p class="small">${V.det ? '容疑者に話を聞いてください。スマホでするのは、突き付けと「終えてよい」だけです。' : '顔を上げて、探偵とテレビの論点について話してください。スマホでするのは「終えてよい」だけです。'}</p>`}
     <div class="acts">
-      ${V.oneLie ? `<button class="go" data-mode2="confront" ${V.canConfront ? '' : 'disabled'}>${V.usedConf ? '突き付けは使った' : P.cur < 2 ? '突き付けは2周目から' : '突き付ける'}</button>`
-        : P.secrets ? `<button class="go" data-mode2="confront" ${V.usedConf ? 'disabled' : ''}>${V.usedConf ? '突き付けは使った' : '突き付ける'}</button>` : ''}
+      ${V.det ? `<button class="go" data-mode2="confront" ${V.canConfront ? '' : 'disabled'}>${P.cur < 2 ? '突き付けは2周目から' : V.canConfront ? '突き付ける（この周1回）' : 'この周は突き付けた'}</button>` : ''}
     </div>
 ${V.ready ? `<p class="mu small center">${P.duel ? '「次の論点へ」' : '「終えてよい」'}を押しました。全員がそろうと次へ進みます。</p>` : `<button class="go ghostb" id="readyGo">${P.duel ? '次の論点へ' : '話し合いを終えてよい'}</button>`}
     <details class="peek"><summary>論点と行動表を見る</summary>${summaryBox(true)}<ol class="pts">${pts || '<li class="mu">目立った食い違いはない</li>'}</ol>${miniTable(P.cur)}</details></main>`;
@@ -688,6 +785,14 @@ function bind() {
   };
   $$('[data-ans]').forEach((b) => b.onclick = () => { $$('[data-ans]').forEach((x) => x.disabled = true); send({ k: 'answer', yes: b.dataset.ans === '1' }); });
   $$('[data-pq]').forEach((b) => b.onclick = () => { $$('[data-pq]').forEach((x) => x.disabled = true); send({ k: 'pq', who: b.dataset.pq }); });
+  // 探偵
+  const dg = $('#declineGo'); if (dg) dg.onclick = () => { dg.disabled = true; send({ k: 'decline' }); };
+  const dsg = $('#dSearchGo'); if (dsg) dsg.onclick = () => { dsg.disabled = true; send({ k: 'dsearch', kind: 'search', room: ui.room }); ui.room = null; };
+  const diq = $('#dInqGo'); if (diq) diq.onclick = () => { diq.disabled = true; send({ k: 'dsearch', kind: 'inquire', person: ui.person, time: ui.time }); ui.person = null; ui.time = null; ui.inqOpen = false; };
+  $$('[data-pk]').forEach((b) => b.onclick = () => { const i = +b.dataset.pk; const cur = ui.pick || []; ui.pick = cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i].slice(-2); re(); });
+  const pkg = $('#pickGo'); if (pkg) pkg.onclick = () => { pkg.disabled = true; send({ k: 'pick', ids: ui.pick || [] }); ui.pick = []; };
+  const ng = $('#nameGo'); if (ng) ng.onclick = () => { if (ui.vote) { ng.disabled = true; send({ k: 'name', target: ui.vote }); ui.vote = null; } };
+  const ddg = $('#dedGo'); if (ddg) ddg.onclick = () => { ddg.disabled = true; send({ k: 'deduced' }); };
   // 評決
   $$('[data-vote]').forEach((b) => b.onclick = () => { ui.vote = b.dataset.vote; re(); });
   const vg = $('#voteGo'); if (vg) vg.onclick = () => { if (ui.vote) { vg.disabled = true; send({ k: 'vote', target: ui.vote }); } };

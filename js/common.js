@@ -2,9 +2,13 @@
 import { CHARACTERS, ROOMS, TIMES } from './engine/data.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const SHORT = (id) => CHARACTERS[id]?.short ?? '';
-export const FULL = (id) => CHARACTERS[id]?.name ?? '';
-export const ROLE = (id) => CHARACTERS[id]?.role ?? '';
+// 探偵：嵐の夜、遺体が見つかった直後に館へ着いた外の人物。容疑者ではない（事件の顔ぶれに入らない）
+export const DET = 'tantei';
+export const DETECTIVE = { name: '真柴 透', short: '真柴', role: '探偵' };
+const PEOPLE = (id) => (id === DET ? DETECTIVE : CHARACTERS[id]);
+export const SHORT = (id) => PEOPLE(id)?.short ?? '';
+export const FULL = (id) => PEOPLE(id)?.name ?? '';
+export const ROLE = (id) => PEOPLE(id)?.role ?? '';
 export const ROOM = (r) => ROOMS[r]?.name ?? '';
 // 行動表のマスに入れる短い部屋名（「当主の寝室」だけ長いので「寝室」に）
 export const RS = (r) => r === 'bedroom' ? '寝室' : ROOM(r);
@@ -21,6 +25,8 @@ const MARK = {
   makoto: '<rect x="3.5" y="3.5" width="15" height="15" fill="none" stroke="currentColor" stroke-width="3"/>',
   kashiwagi: '<rect x="3" y="3" width="16" height="16" fill="currentColor"/>',
   shiraishi: '<path d="M11 3 20 19H2Z" fill="currentColor"/>',
+  // 探偵：中折れ帽の形（容疑者の図形と重ならない）
+  tantei: '<path d="M2 15.5h18M5.5 15.5 7 6.5c2.5-1 5.5-1 8 0l1.5 9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M7.2 11h7.6" stroke="currentColor" stroke-width="2.2"/>',
 };
 export const mark = (id, size = 22) => `<svg class="mk" width="${size}" height="${size}" viewBox="0 0 22 22" aria-hidden="true">${MARK[id] || ''}</svg>`;
 
@@ -40,7 +46,7 @@ export const PLAN_BOX = {
 };
 
 export const DIFF_NAME = { normal: '標準', hard: '上級' };
-export const SIDE_NAME = { innocent: '無実', culprit: '犯人', accomplice: '共犯' };
+export const SIDE_NAME = { innocent: '無実', culprit: '犯人', accomplice: '共犯', detective: '探偵' };
 
 export const fmtSec = (ms) => {
   const s = Math.max(0, Math.ceil(ms / 1000));

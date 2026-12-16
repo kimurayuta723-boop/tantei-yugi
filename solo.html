@@ -37,7 +37,7 @@ f.addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = f.name.value.trim().slice(0, 8) || 'わたし';
   window.TY_FORCE_LOCAL = true;
-  window.TY_SOLO = { name, diff: 'normal', total: +pick('total') };
+  window.TY_SOLO = { name, diff: 'normal', total: +pick('total'), det: new URLSearchParams(location.search).get('det') || '' };
   try { sessionStorage.removeItem('ty-uid'); } catch (x) { }
   document.getElementById('setup').hidden = true;
   document.getElementById('wrap').hidden = false;

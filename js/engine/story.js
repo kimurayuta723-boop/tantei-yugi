@@ -30,7 +30,7 @@ export function gogai(c, { finder, whispered, from, to }) {
   return {
     headline: GOGAI.headline,
     sub: GOGAI.sub[c.crime.room].map((s) => fill(s, v)),
-    body: [fill(GOGAI.body[c.crime.room], v), fill(GOGAI.body2, v), fill(GOGAI.body3[c.crime.room], v)],
+    body: [fill(GOGAI.body[c.crime.room], v), fill(GOGAI.body2, v), fill(GOGAI.body3[c.crime.room], v), GOGAI.det],
     caption: GOGAI.caption[c.crime.room],
   };
 }
